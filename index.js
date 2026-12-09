@@ -99,6 +99,7 @@ const FEATURE_ACCESS_DEFAULTS = {
   capcutPro: { enabled: true, vipOnly: false },
   instagramLikes: { enabled: true, vipOnly: false },
   channelVote: { enabled: true, vipOnly: false },
+  netflixPremium: { enabled: true, vipOnly: false },
   orders: { enabled: true, vipOnly: false },
   vipshop: { enabled: true, vipOnly: false },
   chat: { enabled: true, vipOnly: false },
@@ -108,7 +109,7 @@ const FEATURE_ACCESS_DEFAULTS = {
   contact: { enabled: true, vipOnly: false }
 };
 // Fitur yang dapat dikontrol admin melalui panel akses fitur.
-const ADMIN_CONTROLLABLE_FEATURES = ['generator', 'hdfoto', 'hdvideo', 'capcutPro', 'instagramLikes', 'channelVote'];
+const ADMIN_CONTROLLABLE_FEATURES = ['generator', 'hdfoto', 'hdvideo', 'capcutPro', 'instagramLikes', 'channelVote', 'netflixPremium'];
 function resolveFeatureId(id) {
   const s = String(id || '').toLowerCase();
   return ADMIN_CONTROLLABLE_FEATURES.find(f => f.toLowerCase() === s) || null;
@@ -1801,6 +1802,8 @@ const FEATURE_ROUTES = [
     api: ['/api/instagram-likes'] },
   { id: 'channelVote', name: 'Vote Saluran', path: '/vote-saluran', aliases: ['/vote-channel', '/votesaluran'],
     api: ['/api/channel-vote'] },
+  { id: 'netflixPremium', name: 'Netflix Premium', path: '/netflix-premium', aliases: ['/netflix', '/netflix-token'],
+    api: ['/api/netflix/generate', '/api/netflix/history'] },
   { id: 'orders', name: 'Orderan Saya', path: '/orderan', aliases: ['/orders', '/order'],
     api: ['/api/orders/my'] },
   { id: 'vipshop', name: 'Beli VIP', path: '/beli-vip', aliases: ['/vip', '/vipshop', '/vip-shop'],
@@ -2594,7 +2597,7 @@ const htmlTemplate = `<!DOCTYPE html>
   .pw-toggle { position:absolute; top:50%; right:6px; transform:translateY(-50%); width:34px; height:34px; display:flex; align-items:center; justify-content:center; background:transparent; border:none; border-radius:8px; color:var(--text-2); cursor:pointer; padding:0; }
   .pw-toggle:hover { color:var(--text-0); }
   .pw-toggle:focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
-  .pw-toggle[aria-pressed="true"] { color:var(--accent); }
+  .pw-toggle[aria-pressed="true"] { color:var(--accent-text); }
   label.field-label { display:block; font-size:11px; font-weight:600; color:var(--text-1); text-transform:uppercase; letter-spacing:0.06em; margin-bottom:6px; }
   .btn { display:inline-flex; align-items:center; justify-content:center; gap:7px; padding:11px 16px; border-radius:10px; font-size:13px; font-weight:600; font-family:inherit; border:none; cursor:pointer; transition:transform 0.1s, box-shadow 0.15s, background 0.15s, border-color 0.15s; width:100%; color:white; background:var(--accent); }
   .btn:hover:not(:disabled) { background:var(--accent-2); }
@@ -2617,13 +2620,13 @@ const htmlTemplate = `<!DOCTYPE html>
   .badge-err { background:var(--err-soft); color:var(--err); border:1px solid rgba(248,113,113,0.25); }
   .badge-warn { background:var(--warn-soft); color:var(--warn); border:1px solid rgba(251,191,36,0.25); }
   .badge-info { background:var(--info-soft); color:var(--info); border:1px solid rgba(96,165,250,0.25); }
-  .badge-accent { background:var(--accent-soft); color:var(--accent); border:1px solid rgba(59,125,230,0.25); }
+  .badge-accent { background:var(--accent-soft); color:var(--accent-text); border:1px solid rgba(59,125,230,0.25); }
   .badge-muted { background:var(--bg-2); color:var(--text-1); border:1px solid var(--line-2); }
   #nav-drawer { position:fixed; top:0; bottom:0; right:0; width:86%; max-width:340px; background:var(--bg-1); border-left:1px solid var(--line-2); z-index:50; transform:translateX(105%); transition:transform 0.25s cubic-bezier(0.32,0.72,0,1); display:flex; flex-direction:column; padding:16px; overflow-y:auto; }
   #nav-drawer.open { transform:translateX(0); }
   .nav-link { display:flex; align-items:center; gap:10px; width:100%; padding:10px 12px; border-radius:9px; background:transparent; color:var(--text-1); font-size:13px; font-weight:500; border:1px solid transparent; cursor:pointer; text-align:left; font-family:inherit; transition:background 0.12s, color 0.12s, border-color 0.12s; }
   .nav-link:hover { background:var(--bg-2); color:var(--text-0); }
-  .nav-link.active { background:var(--accent-soft); color:var(--accent); border-color:rgba(59,125,230,0.3); font-weight:600; }
+  .nav-link.active { background:var(--accent-soft); color:var(--accent-text); border-color:rgba(59,125,230,0.3); font-weight:600; }
   .nav-link.orders-nav.active { background:rgba(96,165,250,0.12); color:#7dd3fc; border-color:rgba(96,165,250,0.3); }
   .nav-section-label { font-size:10px; font-weight:700; color:var(--text-2); text-transform:uppercase; letter-spacing:0.1em; padding:14px 12px 6px 12px; }
   .stat { background:var(--bg-2); border:1px solid var(--line-2); border-radius:10px; padding:11px 13px; display:flex; align-items:center; justify-content:space-between; }
@@ -2770,8 +2773,9 @@ const htmlTemplate = `<!DOCTYPE html>
   :root {
     --bg-0: #0e1013; --bg-1: #15181d; --bg-2: #1b1f26;
     --line: #232832; --line-2: #2d333f;
-    --text-0: #e8ebf0; --text-1: #a4acba; --text-2: #727b8a;
-    --accent: #3b7de6; --accent-2: #2f6cc7; --accent-soft: rgba(59,125,230,0.14);
+    --text-0: #e8ebf0; --text-1: #b4bcc9; --text-2: #939cab;
+    --accent: #2f6cc7; --accent-2: #2559a8; --accent-soft: rgba(59,125,230,0.14);
+    --on-accent: #ffffff; --accent-text: #7aa9f5;
     --ok: #4cbf8b; --ok-soft: rgba(76,191,139,0.12);
     --warn: #e0a63c; --warn-soft: rgba(224,166,60,0.12);
     --err: #e8686a; --err-soft: rgba(232,104,106,0.12);
@@ -2785,7 +2789,7 @@ const htmlTemplate = `<!DOCTYPE html>
   .app-shell { padding:16px 14px 28px; }
   .topbar { padding:2px 0 18px; }
   .brand-mark { width:34px; height:34px; border-radius:8px; background:var(--accent); box-shadow:none; }
-  .brand-mark svg { stroke:#fff; }
+  .brand-mark svg { stroke:var(--on-accent,#fff); }
   .brand-text { font-size:15px; font-weight:600; letter-spacing:0; color:var(--text-0); text-shadow:none; }
   .brand-sub { font-size:11px; font-weight:400; letter-spacing:0; text-transform:none; color:var(--text-2); }
   .display-font { font-size:22px !important; font-weight:600; letter-spacing:-0.01em; color:var(--text-0) !important; text-shadow:none; }
@@ -2798,7 +2802,7 @@ const htmlTemplate = `<!DOCTYPE html>
   .inp.mono { font-weight:400; }
   label.field-label { color:var(--text-1); font-size:12px; font-weight:500; text-transform:none; letter-spacing:0; margin-bottom:6px; }
 
-  .btn { background:var(--accent); color:#fff; border:1px solid transparent; border-radius:8px; box-shadow:none; text-transform:none; font-size:13px; font-weight:500; letter-spacing:0; padding:10px 16px; transition:background 0.15s, border-color 0.15s; }
+  .btn { background:var(--accent); color:var(--on-accent,#fff); border:1px solid transparent; border-radius:8px; box-shadow:none; text-transform:none; font-size:13px; font-weight:500; letter-spacing:0; padding:10px 16px; transition:background 0.15s, border-color 0.15s; }
   .btn:hover:not(:disabled) { background:var(--accent-2); transform:none; box-shadow:none; }
   .btn:active:not(:disabled) { transform:none; box-shadow:none; background:var(--accent-2); }
   .btn:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
@@ -2806,25 +2810,25 @@ const htmlTemplate = `<!DOCTYPE html>
   .btn-ghost:hover:not(:disabled) { background:var(--bg-2); border-color:var(--line-2); }
   .btn-ok { background:var(--ok); color:#07241a; }
   .btn-ok:hover:not(:disabled) { background:#43ae7d; }
-  .btn-err { background:var(--err); color:#fff; text-shadow:none; }
-  .btn-err:hover:not(:disabled) { background:#d65b5d; }
+  .btn-err { background:#c23b3d; color:#fff; text-shadow:none; }
+  .btn-err:hover:not(:disabled) { background:#a83234; }
   .btn-info { background:var(--info); color:#07202f; }
   .btn-info:hover:not(:disabled) { background:#4c96cd; }
   .btn-warn { background:var(--warn); color:#2b1d00; }
   .btn-warn:hover:not(:disabled) { background:#cc9534; }
-  .btn-hd { background:#1c8da8; color:#fff; text-shadow:none; }
-  .btn-hd:hover:not(:disabled) { background:#177b93; filter:none; }
+  .btn-hd { background:#157b94; color:#fff; text-shadow:none; }
+  .btn-hd:hover:not(:disabled) { background:#10687d; filter:none; }
   .btn-sm { font-size:12.5px; padding:7px 12px; }
   .btn-xs { font-size:11.5px; box-shadow:none; border-width:1px; padding:5px 10px; }
   .btn-loading::after { border-color:rgba(255,255,255,0.3); border-top-color:#fff; }
-  .user-filter-btn[style*="var(--accent)"] { color:#fff !important; }
+  .user-filter-btn[style*="var(--accent)"] { color:var(--on-accent,#fff) !important; }
 
   .badge { border-radius:6px; box-shadow:none; font-size:11px; font-weight:500; letter-spacing:0; }
   .badge-ok { background:var(--ok-soft); color:var(--ok); border:1px solid rgba(76,191,139,0.25); }
   .badge-err { background:var(--err-soft); color:var(--err); border:1px solid rgba(232,104,106,0.25); }
   .badge-warn { background:var(--warn-soft); color:var(--warn); border:1px solid rgba(224,166,60,0.25); }
   .badge-info { background:var(--info-soft); color:var(--info); border:1px solid rgba(90,166,224,0.25); }
-  .badge-accent { background:var(--accent-soft); color:var(--accent); border:1px solid rgba(59,125,230,0.3); }
+  .badge-accent { background:var(--accent-soft); color:var(--accent-text); border:1px solid rgba(59,125,230,0.3); }
   .badge-muted { background:var(--bg-2); color:var(--text-1); border:1px solid var(--line-2); }
   .online-pill { background:var(--ok-soft); color:var(--ok); border:1px solid rgba(76,191,139,0.3); box-shadow:none; font-family:inherit; font-size:11.5px; font-weight:500; letter-spacing:0; }
   .online-pill .online-dot, .online-dot { background:var(--ok); box-shadow:none; animation:none; }
@@ -2832,7 +2836,7 @@ const htmlTemplate = `<!DOCTYPE html>
   #nav-drawer { background:var(--bg-1); border-left:1px solid var(--line-2); box-shadow:none; }
   .nav-link { color:var(--text-1); border:1px solid transparent; border-radius:8px; font-family:inherit; font-size:13px; font-weight:500; letter-spacing:0; }
   .nav-link:hover { background:var(--bg-2); color:var(--text-0); border-color:transparent; transform:none; }
-  .nav-link.active { background:var(--accent-soft); color:var(--accent); border-color:transparent; box-shadow:none; font-weight:600; }
+  .nav-link.active { background:var(--accent-soft); color:var(--accent-text); border-color:transparent; box-shadow:none; font-weight:600; }
   .nav-link.orders-nav.active { background:var(--info-soft); color:var(--info); }
   .nav-link.hd-nav.active { background:rgba(28,141,168,0.14); color:#4fb8d0; }
   .nav-section-label { color:var(--text-2); font-size:10.5px; font-weight:600; letter-spacing:0.08em; }
@@ -2858,11 +2862,11 @@ const htmlTemplate = `<!DOCTYPE html>
   .chat-msg { border:1px solid transparent; box-shadow:none; font-size:13px; }
   .chat-msg-them { background:var(--bg-2); color:var(--text-0); border-color:var(--line-2); border-radius:12px 12px 12px 4px; }
   .chat-msg-them .chat-msg-header, .chat-msg-them .chat-time { color:var(--text-1); }
-  .chat-msg-me { background:var(--accent); color:#fff; border-radius:12px 12px 4px 12px; }
+  .chat-msg-me { background:var(--accent); color:var(--on-accent,#fff); border-radius:12px 12px 4px 12px; }
   .chat-msg-poll { background:var(--bg-2); color:var(--text-0); border:1px solid var(--line-2); border-radius:12px; }
   .chat-msg-header { font-family:inherit; letter-spacing:0; font-weight:600; font-size:11.5px; }
   .chat-input-bar { background:var(--bg-1); border-top:1px solid var(--line-2); }
-  .chat-input-bar button { background:var(--accent); border:none; box-shadow:none; color:#fff; border-radius:8px; }
+  .chat-input-bar button { background:var(--accent); border:none; box-shadow:none; color:var(--on-accent,#fff); border-radius:8px; }
   .chat-input-bar button:hover { background:var(--accent-2); }
   .react-chip { border:1px solid rgba(127,127,127,0.35); background:rgba(127,127,127,0.14); color:inherit; box-shadow:none; }
   .chat-msg-them .react-chip { background:rgba(127,127,127,0.14); color:var(--text-0); }
@@ -2953,6 +2957,7 @@ const htmlTemplate = `<!DOCTYPE html>
     <button onclick="switchView('capcutpro')" data-nav="capcutpro" class="nav-link"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M8 5l4 14M12 5l4 14"/></svg>CapCut Pro<span id="capcut-nav-badge" class="badge badge-ok" style="margin-left:auto; font-size:9px; padding:1px 6px;">PRO</span></button>
     <button onclick="switchView('instagramLikes')" data-nav="instagramLikes" class="nav-link"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="5"/><circle cx="12" cy="12" r="4"/><circle cx="17.5" cy="6.5" r="1"/></svg>Instagram Likes<span class="badge badge-info" style="margin-left:auto;font-size:9px;padding:1px 6px;">NEW</span></button>
     <button onclick="switchView('channelVote')" data-nav="channelVote" class="nav-link"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="6" y1="20" x2="6" y2="12"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="18" y1="20" x2="18" y2="16"/><line x1="2" y1="20" x2="22" y2="20"/></svg>Vote Saluran<span class="badge badge-info" style="margin-left:auto;font-size:9px;padding:1px 6px;">NEW</span></button>
+    <button onclick="switchView('netflixPremium')" data-nav="netflixPremium" class="nav-link"><span style="font-weight:900;color:#ff6670;font-size:17px;letter-spacing:-2px;margin-right:2px;">N</span>Netflix Premium<span class="badge badge-info" style="margin-left:auto;font-size:9px;padding:1px 6px;">NEW</span></button>
     <button onclick="BanggusAI.open()" data-nav="banggusai" class="nav-link"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v3m0 12v3M3 12h3m12 0h3"/><path d="M7.5 7.5l2 2m5 5 2 2m0-9-2 2m-5 5-2 2"/><circle cx="12" cy="12" r="4"/></svg>AI Banggus<span class="badge badge-info" style="margin-left:auto;font-size:9px;padding:1px 6px;">AI</span></button>
     <button onclick="switchView('orders')" data-nav="orders" class="nav-link orders-nav"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1"/></svg>Orderan Saya</button>
     <div class="nav-section-label">Akun</div>
@@ -2968,7 +2973,7 @@ const htmlTemplate = `<!DOCTYPE html>
     <button id="nav-analytics-btn" onclick="switchView('analytics')" data-nav="analytics" class="nav-link hide"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 3v18h18"/><path d="M7 15l4-5 3 3 5-7"/></svg> Analitik Server</button>
     <div style="margin-top:auto; padding-top:14px; border-top:1px solid var(--line-2);">
       <div style="display:flex; align-items:center; gap:10px; padding:9px; background:var(--bg-2); border-radius:10px; border:1px solid var(--line-2); margin-bottom:9px;">
-        <div class="brand-mark" style="width:34px; height:34px; font-size:14px; background:var(--bg-1); border:1px solid var(--line-2); box-shadow:none;"><span id="drawer-avatar" style="color:var(--accent);">?</span></div>
+        <div class="brand-mark" style="width:34px; height:34px; font-size:14px; background:var(--bg-1); border:1px solid var(--line-2); box-shadow:none;"><span id="drawer-avatar" style="color:var(--accent-text);">?</span></div>
         <div style="flex:1; min-width:0;">
           <div id="drawer-username" style="font-weight:700; font-size:12.5px; overflow:hidden; text-overflow:ellipsis;">Guest</div>
           <div id="drawer-role" style="font-size:10px; color:var(--text-2);">Belum login</div>
@@ -2989,7 +2994,7 @@ const htmlTemplate = `<!DOCTYPE html>
       
       <div style="display:flex; background:var(--bg-0); border:1px solid var(--line-2); border-radius:10px; padding:3px; position:relative;">
         <div id="tab-indicator" style="position:absolute; top:3px; bottom:3px; left:3px; width:calc(50% - 3px); background:var(--accent); border-radius:7px; transition:transform 0.25s cubic-bezier(0.32,0.72,0,1);"></div>
-        <button onclick="switchAuthTab('login')" id="tab-login-btn" style="position:relative; z-index:1; flex:1; padding:8px; background:transparent; border:none; font-weight:600; font-size:12.5px; cursor:pointer; color:white; font-family:inherit; border-radius:7px;">Login</button>
+        <button onclick="switchAuthTab('login')" id="tab-login-btn" style="position:relative; z-index:1; flex:1; padding:8px; background:transparent; border:none; font-weight:600; font-size:12.5px; cursor:pointer; color:var(--on-accent,#fff); font-family:inherit; border-radius:7px;">Login</button>
         <button onclick="switchAuthTab('register')" id="tab-reg-btn" style="position:relative; z-index:1; flex:1; padding:8px; background:transparent; border:none; font-weight:600; font-size:12.5px; cursor:pointer; color:var(--text-1); font-family:inherit; border-radius:7px;">Daftar</button>
       </div>
       
@@ -3082,7 +3087,7 @@ const htmlTemplate = `<!DOCTYPE html>
             <div style="font-size:10px; font-weight:700; text-transform:uppercase; color:var(--text-1); letter-spacing:0.06em;">Response</div>
             <button onclick="copyResult()" class="btn btn-ghost btn-xs">Copy</button>
           </div>
-          <pre id="result-text" class="mono" style="font-size:10.5px; color:var(--accent); white-space:pre-wrap; word-break:break-all; max-height:180px; overflow-y:auto; margin:0;"></pre>
+          <pre id="result-text" class="mono" style="font-size:10.5px; color:var(--accent-text); white-space:pre-wrap; word-break:break-all; max-height:180px; overflow-y:auto; margin:0;"></pre>
         </div>
       </div>
     </div>
@@ -3094,7 +3099,7 @@ const htmlTemplate = `<!DOCTYPE html>
       </div>
       <div style="display:grid; grid-template-columns:1fr 1fr; gap:6px;">
         <div style="padding:8px 4px; background:var(--info-soft); border:1px solid rgba(96,165,250,0.2); border-radius:8px; text-align:center;"><div style="font-size:9px; color:var(--info); font-weight:700; text-transform:uppercase;">Total</div><div id="my-orders-total" class="mono" style="font-size:14px; font-weight:800;">0</div></div>
-        <div style="padding:8px 4px; background:var(--accent-soft); border:1px solid rgba(59,125,230,0.2); border-radius:8px; text-align:center;"><div style="font-size:9px; color:var(--accent); font-weight:700; text-transform:uppercase;">AM</div><div id="my-orders-am" class="mono" style="font-size:14px; font-weight:800;">0</div></div>
+        <div style="padding:8px 4px; background:var(--accent-soft); border:1px solid rgba(59,125,230,0.2); border-radius:8px; text-align:center;"><div style="font-size:9px; color:var(--accent-text); font-weight:700; text-transform:uppercase;">AM</div><div id="my-orders-am" class="mono" style="font-size:14px; font-weight:800;">0</div></div>
       </div>
       <div style="display:flex; gap:7px;">
         <input type="text" id="order-search-input" oninput="renderMyOrders()" placeholder="Cari Order ID..." class="inp mono" style="flex:1;">
@@ -3362,7 +3367,7 @@ const htmlTemplate = `<!DOCTYPE html>
       <div style="display:flex; flex-direction:column; gap:8px;">
         <div class="stat"><div><div class="stat-label">Username</div><div id="profile-uname" class="mono" style="font-size:13px; font-weight:700; margin-top:2px;">-</div></div></div>
         <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
-          <div class="stat"><div><div class="stat-label">Tipe</div><div id="profile-role" style="font-size:12px; font-weight:700; color:var(--accent); margin-top:2px;">Standard</div></div></div>
+          <div class="stat"><div><div class="stat-label">Tipe</div><div id="profile-role" style="font-size:12px; font-weight:700; color:var(--accent-text); margin-top:2px;">Standard</div></div></div>
           <div class="stat"><div><div class="stat-label">Limit Request</div><div id="profile-quota" class="mono" style="font-size:12px; font-weight:700; color:var(--info); margin-top:2px;">0</div></div></div>
         </div>
       </div>
@@ -3383,7 +3388,7 @@ const htmlTemplate = `<!DOCTYPE html>
       <div>
         <div class="section-head">Warna Web Kamu</div>
         <div class="theme-color-row">
-          <input id="theme-color-input" type="color" value="#3b7de6" onchange="applyUserTheme(this.value, true)">
+          <input id="theme-color-input" type="color" value="#2f6cc7" onchange="applyUserTheme(this.value, true)">
           <div style="flex:1; font-size:10.5px; color:var(--text-2);">Warna ini hanya berlaku di perangkat dan akun kamu.</div>
           <button onclick="resetUserTheme()" class="btn btn-ghost btn-xs">Reset</button>
         </div>
@@ -3476,6 +3481,20 @@ const htmlTemplate = `<!DOCTYPE html>
       </div>
     </div>
 
+    <div id="section-netflixPremium" class="hide" style="display:flex;flex-direction:column;gap:10px;">
+      <div class="card" style="padding:14px;border-color:rgba(229,9,20,.4);background:linear-gradient(160deg,rgba(229,9,20,.08),var(--bg-1) 42%);">
+        <div style="display:flex;align-items:center;gap:10px;"><div style="font-size:30px;font-weight:900;color:#ff6670;letter-spacing:-4px;">N</div><div><div class="section-head" style="margin:0;">Netflix Premium</div><div id="netflix-access-text" style="font-size:10.5px;color:var(--text-2);margin-top:3px;">Memuat akses...</div></div></div>
+        <div style="margin-top:12px;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--bg-0);font-size:11px;color:var(--text-1);">Generate link token Netflix dari stok admin. Satu kali generate menggunakan <b>10 request</b> dari limit akun yang sama.</div>
+        <button id="btn-netflix-generate" onclick="handleNetflixGenerate()" class="btn" style="width:100%;margin-top:12px;background:linear-gradient(135deg,#e50914,#9f0712);color:#fff;">Generate Netflix Premium</button>
+        <div id="netflix-loading" class="hide" style="font-size:11px;color:var(--text-2);text-align:center;padding:10px;">Mengambil token secara acak...</div>
+        <div id="netflix-result" class="hide" style="margin-top:10px;"></div>
+      </div>
+      <div class="card" style="padding:14px;display:flex;flex-direction:column;gap:10px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;"><div class="section-head" style="margin:0;">Riwayat Netflix</div><button onclick="loadNetflixHistory()" class="btn btn-ghost btn-xs">↻ Refresh</button></div>
+        <div id="netflix-history-list" style="display:flex;flex-direction:column;gap:9px;"><div style="font-size:11px;color:var(--text-2);text-align:center;padding:12px;">Memuat riwayat...</div></div>
+      </div>
+    </div>
+
     <div id="section-admin" class="hide card" style="display:flex; flex-direction:column; gap:14px;">
       <div style="display:flex; align-items:center; justify-content:space-between; padding-bottom:10px; border-bottom:1px solid var(--line);">
         <div class="section-head" style="margin:0; color:var(--warn);">Admin Panel</div>
@@ -3485,8 +3504,16 @@ const htmlTemplate = `<!DOCTYPE html>
         <div style="font-size:11.5px; font-weight:800; color:var(--warn);">Master Control Panel</div>
       </div>
       <div style="padding:11px;background:linear-gradient(135deg,var(--accent-soft),var(--info-soft));border:1px solid rgba(59,125,230,0.3);border-radius:9px;">
-        <div class="section-head" style="color:var(--accent);margin-top:0;">Kontrol Akses Fitur</div>
+        <div class="section-head" style="color:var(--accent-text);margin-top:0;">Kontrol Akses Fitur</div>
         <div id="admin-feature-access-list" style="display:flex;flex-direction:column;gap:7px;">Memuat...</div>
+      </div>
+      <div style="padding:11px;background:linear-gradient(135deg,rgba(229,9,20,.12),var(--bg-0));border:1px solid rgba(229,9,20,.35);border-radius:9px;">
+        <div class="section-head" style="color:#ff6670;margin-top:0;">Stok Link Token Netflix</div>
+        <div style="font-size:10.5px;color:var(--text-2);margin-bottom:8px;">Masukkan satu link HTTPS per baris. Link otomatis masuk stok dan dibagikan secara acak satu kali.</div>
+        <textarea id="admin-netflix-links" class="inp mono" rows="5" placeholder="https://contoh.com/token/abc&#10;https://contoh.com/token/xyz" style="width:100%;resize:vertical;"></textarea>
+        <button onclick="adminAddNetflixTokens()" class="btn btn-sm" style="width:100%;margin-top:8px;background:#e50914;color:#fff;">+ Tambahkan Link ke Stok</button>
+        <div id="admin-netflix-stock-summary" style="font-size:10.5px;color:var(--text-2);margin-top:8px;">Memuat stok...</div>
+        <div id="admin-netflix-stock-list" style="display:flex;flex-direction:column;gap:6px;margin-top:8px;max-height:220px;overflow:auto;"></div>
       </div>
       <div>
         <div class="section-head" style="color:var(--warn);">Status Server</div>
@@ -3501,12 +3528,12 @@ const htmlTemplate = `<!DOCTYPE html>
           <input type="file" id="admin-video-file" accept="video/*" class="hide">
           <div style="font-size:12px; font-weight:600;">Klik atau drop video</div>
           <div style="font-size:10.5px; color:var(--text-2); margin-top:3px;">MP4, WebM, MOV • max 200MB</div>
-          <div id="file-info" class="mono hide" style="font-size:10px; color:var(--accent); margin-top:6px;"></div>
+          <div id="file-info" class="mono hide" style="font-size:10px; color:var(--accent-text); margin-top:6px;"></div>
         </div>
         <div id="upload-progress-container" class="hide" style="margin-top:10px;">
           <div style="display:flex; justify-content:space-between; font-size:10px; color:var(--text-1); margin-bottom:6px;">
             <span id="upload-status-text">Uploading...</span>
-            <span id="upload-percent" class="mono" style="color:var(--accent); font-weight:700;">0%</span>
+            <span id="upload-percent" class="mono" style="color:var(--accent-text); font-weight:700;">0%</span>
           </div>
           <div class="prog"><div id="upload-progress-fill" class="prog-fill"></div></div>
           <p id="upload-speed" class="mono" style="font-size:10px; color:var(--text-2); margin-top:6px; text-align:center;"></p>
@@ -3529,7 +3556,7 @@ const htmlTemplate = `<!DOCTYPE html>
         </div>
       </div>
       <div style="padding:11px; background:linear-gradient(135deg,var(--accent-soft),var(--info-soft)); border:1px solid rgba(59,125,230,0.3); border-radius:9px;">
-        <div class="section-head" style="color:var(--accent); margin-top:0;">Buat Akun VIP</div>
+        <div class="section-head" style="color:var(--accent-text); margin-top:0;">Buat Akun VIP</div>
         <div style="display:flex; flex-direction:column; gap:7px;">
           <input type="text" id="vip-create-username" placeholder="Username VIP" class="inp">
           <input type="text" id="vip-create-password" placeholder="Password VIP" class="inp mono">
@@ -3537,7 +3564,7 @@ const htmlTemplate = `<!DOCTYPE html>
           <button onclick="handleCreateVipAccount()" class="btn btn-sm" style="background:var(--accent);">Buat Akun VIP</button>
         </div>
         <div style="display:flex; justify-content:space-between; align-items:center; margin:9px 0 6px;">
-          <div style="font-size:10px; color:var(--accent); font-weight:700; text-transform:uppercase;">Akun VIP Dibuat</div>
+          <div style="font-size:10px; color:var(--accent-text); font-weight:700; text-transform:uppercase;">Akun VIP Dibuat</div>
           <button onclick="loadVipAccounts()" class="btn btn-ghost btn-xs">Refresh</button>
         </div>
         <div id="vip-accounts-list" style="display:flex; flex-direction:column; gap:6px; max-height:180px; overflow-y:auto; font-size:11px;">
@@ -3550,7 +3577,7 @@ const htmlTemplate = `<!DOCTYPE html>
           <button onclick="loadAdminOrders()" class="btn btn-ghost btn-xs">Refresh</button>
         </div>
         <div style="display:flex; flex-wrap:wrap; gap:5px; margin-bottom:7px;">
-          <button onclick="setAdminOrderFilter('all')" data-afilter="all" class="admin-order-filter btn btn-xs" style="background:var(--info); color:white;">Semua</button>
+          <button onclick="setAdminOrderFilter('all')" data-afilter="all" class="admin-order-filter btn btn-xs" style="background:var(--info); color:#07202f;">Semua</button>
           <button onclick="setAdminOrderFilter('am')" data-afilter="am" class="admin-order-filter btn btn-ghost btn-xs">AM</button>
           <button onclick="setAdminOrderFilter('hd')" data-afilter="hd" class="admin-order-filter btn btn-ghost btn-xs">HD</button>
         </div>
@@ -3597,16 +3624,16 @@ const htmlTemplate = `<!DOCTYPE html>
         </div>
         <input type="text" id="user-search-input" oninput="filterUserList()" placeholder="Cari username/email..." class="inp" style="margin-bottom:7px;">
         <div style="display:flex; flex-wrap:wrap; gap:5px; margin-bottom:7px;">
-          <button onclick="setUserFilter('all')" data-filter="all" class="user-filter-btn btn btn-xs" style="background:var(--accent); color:white;">Semua</button>
+          <button onclick="setUserFilter('all')" data-filter="all" class="user-filter-btn btn btn-xs" style="background:var(--accent); color:var(--on-accent,#fff);">Semua</button>
           <button onclick="setUserFilter('admin')" data-filter="admin" class="user-filter-btn btn btn-ghost btn-xs">Admin</button>
           <button onclick="setUserFilter('vip')" data-filter="vip" class="user-filter-btn btn btn-ghost btn-xs">VIP</button>
           <button onclick="setUserFilter('regular')" data-filter="regular" class="user-filter-btn btn btn-ghost btn-xs">Reguler</button>
           <button onclick="setUserFilter('empty')" data-filter="empty" class="user-filter-btn btn btn-ghost btn-xs">Limit Habis</button>
         </div>
         <div style="display:grid; grid-template-columns:repeat(4,1fr); gap:5px; margin-bottom:7px; text-align:center;">
-          <div style="padding:5px; background:var(--accent-soft); border:1px solid rgba(59,125,230,0.2); border-radius:6px;"><div style="font-size:8px; color:var(--accent); font-weight:700; text-transform:uppercase;">Total</div><div id="stat-total" class="mono" style="font-size:11px; font-weight:800;">-</div></div>
+          <div style="padding:5px; background:var(--accent-soft); border:1px solid rgba(59,125,230,0.2); border-radius:6px;"><div style="font-size:8px; color:var(--accent-text); font-weight:700; text-transform:uppercase;">Total</div><div id="stat-total" class="mono" style="font-size:11px; font-weight:800;">-</div></div>
           <div style="padding:5px; background:var(--warn-soft); border:1px solid rgba(251,191,36,0.2); border-radius:6px;"><div style="font-size:8px; color:var(--warn); font-weight:700; text-transform:uppercase;">Admin</div><div id="stat-admins" class="mono" style="font-size:11px; font-weight:800; color:var(--warn);">-</div></div>
-          <div style="padding:5px; background:var(--accent-soft); border:1px solid rgba(59,125,230,0.2); border-radius:6px;"><div style="font-size:8px; color:var(--accent); font-weight:700; text-transform:uppercase;">VIP</div><div id="stat-vips" class="mono" style="font-size:11px; font-weight:800; color:var(--accent);">-</div></div>
+          <div style="padding:5px; background:var(--accent-soft); border:1px solid rgba(59,125,230,0.2); border-radius:6px;"><div style="font-size:8px; color:var(--accent-text); font-weight:700; text-transform:uppercase;">VIP</div><div id="stat-vips" class="mono" style="font-size:11px; font-weight:800; color:var(--accent-text);">-</div></div>
           <div style="padding:5px; background:var(--info-soft); border:1px solid rgba(96,165,250,0.2); border-radius:6px;"><div style="font-size:8px; color:var(--info); font-weight:700; text-transform:uppercase;">Habis</div><div id="stat-reset" class="mono" style="font-size:11px; font-weight:800; color:var(--info);">-</div></div>
         </div>
         <div id="all-users-list" style="display:flex; flex-direction:column; gap:6px; max-height:250px; overflow-y:auto; font-size:11px;">
@@ -4071,7 +4098,7 @@ function switchView(viewName) {
   document.body.classList.toggle('chat-wide', viewName === 'chat');
   document.querySelectorAll('[data-nav]').forEach(el => { el.classList.toggle('active', el.dataset.nav === viewName); });
   { const dr = document.getElementById('nav-drawer'); if (dr && dr.classList.contains('open')) toggleMenu(); }
-  ['terminal-view','section-profile','section-announcement','section-chat','section-admin','section-request','section-vipshop','section-hdfoto','section-hdvideo','section-orders','section-contact','section-analytics','section-capcutpro','section-instagramLikes','section-channelVote'].forEach(id => { const el = document.getElementById(id); if (el) el.classList.add('hide'); });
+  ['terminal-view','section-profile','section-announcement','section-chat','section-admin','section-request','section-vipshop','section-hdfoto','section-hdvideo','section-orders','section-contact','section-analytics','section-capcutpro','section-instagramLikes','section-channelVote','section-netflixPremium'].forEach(id => { const el = document.getElementById(id); if (el) el.classList.add('hide'); });
   if (viewName === 'generator') document.getElementById('terminal-view').classList.remove('hide');
   else if (viewName === 'orders') { document.getElementById('section-orders').classList.remove('hide'); loadMyOrders(); }
   else if (viewName === 'hdfoto') { document.getElementById('section-hdfoto').classList.remove('hide'); updateHdQuotaDisplay(); }
@@ -4079,6 +4106,7 @@ function switchView(viewName) {
   else if (viewName === 'capcutpro') { document.getElementById('section-capcutpro').classList.remove('hide'); loadCapcutAccess(); }
   else if (viewName === 'instagramLikes') { document.getElementById('section-instagramLikes').classList.remove('hide'); loadInstagramLikesAccess(); }
   else if (viewName === 'channelVote') { document.getElementById('section-channelVote').classList.remove('hide'); loadChannelVoteAccess(); }
+  else if (viewName === 'netflixPremium') { document.getElementById('section-netflixPremium').classList.remove('hide'); loadNetflixAccess(); loadNetflixHistory(); }
   else if (viewName === 'vipshop') {
     document.getElementById('section-vipshop').classList.remove('hide');
     loadVipShopItems(); loadUserTransactions();
@@ -4091,7 +4119,7 @@ function switchView(viewName) {
   else if (viewName === 'admin') {
     if (!isAdminUser) return showToast('Akses ditolak!', 'error');
     document.getElementById('section-admin').classList.remove('hide');
-    loadAdminRedeems(); loadAdminAnnouncements(); loadAdminVipList(); loadAllUsers(); loadVipAccounts(); loadAdminFeatureRequests(); loadAdminVipShop(); loadAdminTransactions(); loadAdminOrders(); loadAdminFeatureAccess();
+    loadAdminRedeems(); loadAdminAnnouncements(); loadAdminVipList(); loadAllUsers(); loadVipAccounts(); loadAdminFeatureRequests(); loadAdminVipShop(); loadAdminTransactions(); loadAdminOrders(); loadAdminFeatureAccess(); adminLoadNetflixStock();
   }
   else if (viewName === 'analytics') {
     if (!isAdminUser) return showToast('Akses ditolak!', 'error');
@@ -4247,11 +4275,98 @@ async function handleChannelVote() {
   } finally { loading.classList.add('hide'); btn.disabled = false; loadChannelVoteAccess(); }
 }
 
+// ====== NETFLIX PREMIUM TOKEN POOL ======
+function netflixAuthPayload() { return { username: loggedInUsername, token: localStorage.getItem('authToken') || '' }; }
+async function loadNetflixAccess() {
+  const label = document.getElementById('netflix-access-text');
+  const btn = document.getElementById('btn-netflix-generate');
+  if (!label || !btn || !loggedInUsername) return;
+  try {
+    const r = await fetch('/api/feature-access?feature=netflixPremium&username=' + encodeURIComponent(loggedInUsername));
+    const d = await r.json(); if (!d.success) throw new Error(d.message || 'Gagal memuat akses');
+    label.textContent = d.vipOnly ? 'Khusus VIP' : 'Tersedia untuk semua user';
+    btn.disabled = (!d.enabled && !isAdminUser) || (d.vipOnly && !d.isVip && !isAdminUser);
+    if (!d.enabled && !isAdminUser) btn.textContent = 'Fitur dinonaktifkan';
+    else if (d.vipOnly && !d.isVip && !isAdminUser) btn.textContent = 'Khusus VIP';
+    else btn.textContent = 'Generate Netflix Premium';
+  } catch (e) { label.textContent = 'Gagal memuat akses fitur'; }
+}
+function netflixHistoryCard(item) {
+  const date = new Date(item.timestamp || Date.now()).toLocaleString('id-ID');
+  const link = String(item.link || '');
+  return '<div style="padding:12px;border:1px solid var(--line-2);border-radius:12px;background:var(--bg-0);">' +
+    '<div style="display:flex;justify-content:space-between;gap:8px;align-items:center;"><b style="font-size:12px;color:#ff6670;">Netflix Premium</b><span class="badge badge-ok">Generated</span></div>' +
+    '<div style="margin-top:10px;font-size:10px;color:var(--text-2);">Tanggal Generate</div><div class="mono" style="font-size:11px;margin-top:2px;">' + escapeHtml(date) + '</div>' +
+    '<div style="margin-top:9px;font-size:10px;color:var(--text-2);">Link Token</div><div class="mono" style="font-size:11px;word-break:break-all;color:var(--text-0);margin-top:3px;">' + escapeHtml(link) + '</div>' +
+    '<div style="display:flex;gap:7px;margin-top:10px;"><button class="btn btn-sm" data-link="' + escapeHtml(link).replace(/"/g,'&quot;') + '" onclick="copyNetflixLink(this.dataset.link)">Salin Link</button><a class="btn btn-ghost btn-sm" href="' + escapeHtml(link) + '" target="_blank" rel="noopener noreferrer" style="text-decoration:none;display:inline-flex;align-items:center;">Buka Link ↗</a></div></div>';
+}
+function copyNetflixLink(link) {
+  if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(link).then(() => showToast('Link berhasil disalin','success'), () => showToast('Gagal menyalin link','error'));
+  else { const t=document.createElement('textarea'); t.value=link; document.body.appendChild(t); t.select(); document.execCommand('copy'); t.remove(); showToast('Link disalin','success'); }
+}
+async function loadNetflixHistory() {
+  const box = document.getElementById('netflix-history-list'); if (!box || !loggedInUsername) return;
+  box.innerHTML = '<div style="font-size:11px;color:var(--text-2);text-align:center;padding:12px;">Memuat riwayat...</div>';
+  try {
+    const r = await fetch('/api/netflix/history?username=' + encodeURIComponent(loggedInUsername) + '&token=' + encodeURIComponent(localStorage.getItem('authToken') || ''));
+    const d = await r.json(); if (!d.success) throw new Error(d.message || 'Gagal');
+    box.innerHTML = d.history && d.history.length ? d.history.map(netflixHistoryCard).join('') : '<div style="font-size:11px;color:var(--text-2);text-align:center;padding:12px;">Belum ada riwayat Netflix.</div>';
+  } catch (e) { box.innerHTML = '<div style="font-size:11px;color:var(--err);text-align:center;padding:12px;">Gagal memuat riwayat.</div>'; }
+}
+async function handleNetflixGenerate() {
+  if (!loggedInUsername) return showToast('Silakan login terlebih dahulu','error');
+  const btn=document.getElementById('btn-netflix-generate'), loading=document.getElementById('netflix-loading'), result=document.getElementById('netflix-result');
+  btn.disabled=true; loading.classList.remove('hide'); result.classList.add('hide');
+  try {
+    const r=await fetch('/api/netflix/generate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(netflixAuthPayload())});
+    const d=await r.json(); if (!d.success) throw new Error(d.message || 'Generate gagal');
+    result.innerHTML='<div style="padding:12px;border:1px solid rgba(34,197,94,.35);border-radius:10px;background:var(--ok-soft);"><div style="font-size:11px;font-weight:800;color:var(--ok);">Token berhasil diberikan</div><div class="mono" style="font-size:11px;word-break:break-all;margin-top:8px;">'+escapeHtml(d.link)+'</div><div style="display:flex;gap:7px;margin-top:10px;"><button class="btn btn-sm" data-link="'+escapeHtml(d.link).replace(/"/g,'&quot;')+'" onclick="copyNetflixLink(this.dataset.link)">Salin Link</button><a class="btn btn-ghost btn-sm" href="'+escapeHtml(d.link)+'" target="_blank" rel="noopener noreferrer" style="text-decoration:none;display:inline-flex;align-items:center;">Buka Link ↗</a></div></div>';
+    result.classList.remove('hide'); if (d.quotaInfo) updateQuotaDisplay(d.quotaInfo); showToast('Netflix Premium berhasil di-generate','success'); await loadNetflixHistory();
+  } catch(e) { result.innerHTML='<div style="padding:10px;border:1px solid rgba(248,113,113,.3);border-radius:8px;background:var(--err-soft);font-size:12px;">'+escapeHtml(e.message || 'Generate gagal')+'</div>'; result.classList.remove('hide'); showToast(e.message || 'Generate gagal','error'); }
+  finally { loading.classList.add('hide'); await loadNetflixAccess(); }
+}
+async function adminLoadNetflixStock() {
+  const summary=document.getElementById('admin-netflix-stock-summary'), list=document.getElementById('admin-netflix-stock-list');
+  if (!summary || !isAdminUser) return;
+  try {
+    const r=await fetch('/api/admin/netflix/tokens?username='+encodeURIComponent(loggedInUsername)+'&token='+encodeURIComponent(localStorage.getItem('authToken')||''));
+    const d=await r.json(); if (!d.success) throw new Error(d.message || 'Gagal');
+    summary.textContent='Stok tersedia: '+d.available+' • Sudah digunakan: '+d.used+' • Format tidak valid: '+(d.invalidFormat||0)+' • Total: '+d.total;
+    list.innerHTML=(d.tokens||[]).slice(0,100).map(t=>{
+      const badge = !t.validFormat ? '<span class="badge badge-err" title="Link ini tidak dianggap valid saat generate">Format tidak valid</span>' : (t.used?'<span class="badge badge-muted">Terpakai</span>':'<span class="badge badge-ok">Tersedia</span>');
+      return '<div style="display:flex;gap:8px;align-items:center;padding:7px;border:1px solid var(--line);border-radius:7px;font-size:10px;"><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">'+escapeHtml(t.link)+'</span>'+badge+'</div>';
+    }).join('') || '<div style="font-size:10px;color:var(--text-2);">Stok masih kosong.</div>';
+  } catch(e) { summary.textContent=e.message || 'Gagal memuat stok'; }
+}
+async function adminAddNetflixTokens() {
+  const area=document.getElementById('admin-netflix-links'); const links=String(area.value||'').split(/\\r?\\n/).map(x=>x.trim()).filter(Boolean);
+  if (!links.length) return showToast('Masukkan minimal satu link token','error');
+  try {
+    const r=await fetch('/api/admin/netflix/tokens',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...netflixAuthPayload(),links})});
+    const d=await r.json();
+    if (!d.success) {
+      if (d.rejected && d.rejected.length) {
+        const detail=d.rejected.slice(0,5).map(x=>'Baris '+x.line+': '+x.reason).join(' | ');
+        throw new Error((d.message||'Gagal menambahkan stok')+' — '+detail);
+      }
+      throw new Error(d.message || 'Gagal menambahkan stok');
+    }
+    area.value='';
+    if (d.rejected && d.rejected.length) {
+      showToast(d.message+' Ada '+d.rejected.length+' baris ditolak, cek console.','success');
+      console.warn('Baris link ditolak:', d.rejected);
+    } else {
+      showToast(d.message || 'Stok Netflix ditambahkan','success');
+    }
+    await adminLoadNetflixStock();
+  } catch(e) { showToast(e.message || 'Gagal menambahkan stok','error'); }
+}
+
 // ====== VISIBILITAS FITUR OTOMATIS ======
 // Fitur yang dinonaktifkan admin langsung hilang (menu + halaman) tanpa pesan "fitur dinonaktifkan".
-const VIEW_FEATURE_ID = { generator:'generator', hdfoto:'hdfoto', hdvideo:'hdvideo', capcutpro:'capcutPro', instagramLikes:'instagramLikes', channelVote:'channelVote' };
-const FEATURE_VIEW_ORDER = ['generator', 'hdfoto', 'hdvideo', 'capcutpro', 'instagramLikes', 'channelVote'];
-const FEATURE_SECTION_IDS = { generator:'terminal-view', hdfoto:'section-hdfoto', hdvideo:'section-hdvideo', capcutpro:'section-capcutpro', instagramLikes:'section-instagramLikes', channelVote:'section-channelVote' };
+const VIEW_FEATURE_ID = { generator:'generator', hdfoto:'hdfoto', hdvideo:'hdvideo', capcutpro:'capcutPro', instagramLikes:'instagramLikes', channelVote:'channelVote', netflixPremium:'netflixPremium' };
+const FEATURE_VIEW_ORDER = ['generator', 'hdfoto', 'hdvideo', 'capcutpro', 'instagramLikes', 'channelVote', 'netflixPremium'];
+const FEATURE_SECTION_IDS = { generator:'terminal-view', hdfoto:'section-hdfoto', hdvideo:'section-hdvideo', capcutpro:'section-capcutpro', instagramLikes:'section-instagramLikes', channelVote:'section-channelVote', netflixPremium:'section-netflixPremium' };
 let featureAccessMap = null;
 let featureVisibilityTimer = null;
 
@@ -4306,8 +4421,8 @@ async function loadAdminFeatureAccess() {
     const res = await fetch('/api/admin/feature-access?username=' + encodeURIComponent(loggedInUsername) + '&token=' + encodeURIComponent(localStorage.getItem('authToken') || ''));
     const data = await res.json();
     if (!data.success) throw new Error(data.message || 'Gagal');
-    const featureOrder = ['generator','hdfoto','hdvideo','capcutPro','instagramLikes','channelVote'];
-    const names = { generator:'Alight Motion Premium', hdfoto:'HD Foto', hdvideo:'HD Video', capcutPro:'CapCut Pro', instagramLikes:'Instagram Likes', channelVote:'Vote Saluran' };
+    const featureOrder = ['generator','hdfoto','hdvideo','capcutPro','instagramLikes','channelVote','netflixPremium'];
+    const names = { generator:'Alight Motion Premium', hdfoto:'HD Foto', hdvideo:'HD Video', capcutPro:'CapCut Pro', instagramLikes:'Instagram Likes', channelVote:'Vote Saluran', netflixPremium:'Netflix Premium' };
     box.innerHTML = featureOrder.map(id => {
       const f = data.features[id] || {enabled:true,vipOnly:false};
       return '<div style="padding:9px;border:1px solid var(--line);border-radius:8px;background:var(--bg-0);"><div style="display:flex;justify-content:space-between;gap:8px;align-items:center;"><div><b>' + escapeHtml(names[id] || id) + '</b><div style="font-size:9.5px;color:var(--text-2);">Atur akses fitur user</div></div><span class="badge ' + (f.enabled ? 'badge-ok' : 'badge-err') + '">' + (f.enabled ? 'AKTIF' : 'MATI') + (f.vipOnly ? ' • VIP' : '') + '</span></div><div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;margin-top:8px;"><button class="btn btn-xs" onclick="saveFeatureAccess(\\'' + id + '\\',true,false)">Semua User</button><button class="btn btn-xs" onclick="saveFeatureAccess(\\'' + id + '\\',true,true)">VIP Saja</button><button class="btn btn-ghost btn-xs" onclick="saveFeatureAccess(\\'' + id + '\\',false,' + (!!f.vipOnly) + ')">Nonaktifkan</button></div></div>';
@@ -4452,7 +4567,7 @@ function setAdminOrderFilter(filter) {
   document.querySelectorAll('.admin-order-filter').forEach(btn => {
     const isActive = btn.dataset.afilter === filter;
     btn.style.background = isActive ? 'var(--info)' : '';
-    btn.style.color = isActive ? 'white' : '';
+    btn.style.color = isActive ? '#07202f' : '';
   });
   renderAdminOrders();
 }
@@ -4951,10 +5066,10 @@ function switchAuthTab(mode) {
   formContainer.offsetHeight;
   formContainer.style.animation = 'fadeInScale 0.3s ease-out forwards';
   if (mode === 'login') {
-    ind.style.transform = 'translateX(0%)'; loginBtn.style.color = 'white'; regBtn.style.color = 'var(--text-1)';
+    ind.style.transform = 'translateX(0%)'; loginBtn.style.color = 'var(--on-accent,#fff)'; regBtn.style.color = 'var(--text-1)';
     emailField.classList.add('hide'); btnText.innerText = 'Masuk';
   } else {
-    ind.style.transform = 'translateX(100%)'; regBtn.style.color = 'white'; loginBtn.style.color = 'var(--text-1)';
+    ind.style.transform = 'translateX(100%)'; regBtn.style.color = 'var(--on-accent,#fff)'; loginBtn.style.color = 'var(--text-1)';
     emailField.classList.remove('hide'); btnText.innerText = 'Daftar';
     const pinBox = document.getElementById('auth-pin-container'); if (pinBox) pinBox.classList.add('hide');
   }
@@ -5820,6 +5935,35 @@ function hexToRgba(hex, alpha) {
   if (!Number.isFinite(n)) return 'rgba(59,125,230,' + alpha + ')';
   return 'rgba(' + ((n>>16)&255) + ',' + ((n>>8)&255) + ',' + (n&255) + ',' + alpha + ')';
 }
+function hexToRgbArr(hex) {
+  const h = String(hex || '').replace('#','');
+  const n = parseInt(h.length === 3 ? h.split('').map(x => x+x).join('') : h, 16);
+  return [(n>>16)&255, (n>>8)&255, n&255];
+}
+function relLuminance(rgb) {
+  const f = v => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+  return 0.2126 * f(rgb[0]) + 0.7152 * f(rgb[1]) + 0.0722 * f(rgb[2]);
+}
+function contrastRatio(rgbA, rgbB) {
+  const a = relLuminance(rgbA), b = relLuminance(rgbB);
+  return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+}
+// Pilih warna teks (putih / hampir hitam) yang paling kontras di atas warna latar tombol.
+function pickReadableTextColor(bgHex) {
+  const bg = hexToRgbArr(bgHex);
+  const white = [255,255,255], dark = [10,13,20];
+  const cw = contrastRatio(bg, white), cd = contrastRatio(bg, dark);
+  return (cw >= 4.5 || cw >= cd) ? '#ffffff' : '#0a0d14';
+}
+// Terangkan warna tema (dicampur putih) sampai terbaca di atas latar gelap panel (#15181d).
+function ensureReadableOnDark(hex) {
+  const panel = [21,24,29];
+  let rgb = hexToRgbArr(hex);
+  for (let i = 0; i < 20 && contrastRatio(rgb, panel) < 4.5; i++) {
+    rgb = rgb.map(v => Math.round(v + (255 - v) * 0.12));
+  }
+  return '#' + rgb.map(v => v.toString(16).padStart(2,'0')).join('');
+}
 function applyUserTheme(color, persist) {
   if (!/^#[0-9a-f]{6}$/i.test(String(color || ''))) return;
   const root = document.documentElement;
@@ -5827,11 +5971,14 @@ function applyUserTheme(color, persist) {
   root.style.setProperty('--accent', c);
   root.style.setProperty('--accent-2', c);
   root.style.setProperty('--accent-soft', hexToRgba(c, 0.14));
+  // Warna font otomatis: teks tombol (putih/gelap) & teks beraksen selalu terbaca di atas warna tema.
+  root.style.setProperty('--on-accent', pickReadableTextColor(c));
+  root.style.setProperty('--accent-text', ensureReadableOnDark(c));
   if (persist !== false && loggedInUsername) localStorage.setItem('am_user_theme_color_' + String(loggedInUsername).toLowerCase(), c);
   const input = document.getElementById('theme-color-input'); if (input) input.value = c;
 }
-function loadUserTheme() { applyUserTheme(localStorage.getItem('am_user_theme_color_' + String(loggedInUsername || '').toLowerCase()) || '#3b7de6', false); }
-function resetUserTheme() { localStorage.removeItem('am_user_theme_color_' + String(loggedInUsername || '').toLowerCase()); applyUserTheme('#3b7de6', false); showToast('Warna dikembalikan ke default.', 'success'); }
+function loadUserTheme() { applyUserTheme(localStorage.getItem('am_user_theme_color_' + String(loggedInUsername || '').toLowerCase()) || '#2f6cc7', false); }
+function resetUserTheme() { localStorage.removeItem('am_user_theme_color_' + String(loggedInUsername || '').toLowerCase()); applyUserTheme('#2f6cc7', false); showToast('Warna dikembalikan ke default.', 'success'); }
 function renderReferralProfile(code, used) {
   const codeView = document.getElementById('referral-code-view');
   const inputWrap = document.getElementById('referral-input-wrap');
@@ -6143,7 +6290,7 @@ function setUserFilter(filter) {
   document.querySelectorAll('.user-filter-btn').forEach(btn => {
     const isActive = btn.dataset.filter === filter;
     btn.style.background = isActive ? 'var(--accent)' : '';
-    btn.style.color = isActive ? 'white' : '';
+    btn.style.color = isActive ? 'var(--on-accent,#fff)' : '';
   });
   renderUserList();
 }
@@ -6174,7 +6321,7 @@ function renderUserList() {
     let resetText = u.isExhausted ? 'Habis' : fmt(u.remainingRequests) + ' request';
     let vipText = '';
     const safeUser = u.username.replace(/'/g, "\\\\'");
-    return '<div style="padding:8px 10px; background:var(--bg-0); border:1px solid ' + borderColor + '; border-radius:7px;"><div style="display:flex; justify-content:space-between; align-items:flex-start; gap:6px; margin-bottom:5px;"><div style="flex:1; min-width:0;"><div style="display:flex; align-items:center; gap:5px; flex-wrap:wrap;"><span class="mono" style="font-weight:700; color:var(--text-0); font-size:11.5px;">' + escapeHtml(u.username) + '</span><span class="badge ' + badgeClass + '" style="font-size:9px;">' + badgeText + '</span></div><div style="font-size:9.5px; color:var(--text-2); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; margin-top:1px;">' + escapeHtml(u.email) + '</div></div></div><div style="display:grid; grid-template-columns:1fr 1fr; gap:5px; font-size:9.5px;"><div style="padding:5px; background:var(--info-soft); border-radius:5px;"><div style="color:var(--text-2); font-size:8px; text-transform:uppercase; font-weight:700;">Limit Request</div><div class="mono" style="color:' + quotaColor + '; font-weight:700;">' + quotaText + '</div></div><div style="padding:5px; background:var(--accent-soft); border-radius:5px;"><div style="color:var(--text-2); font-size:8px; text-transform:uppercase; font-weight:700;">Sisa Request</div><div class="mono" style="color:var(--accent); font-weight:700;">' + resetText + '</div></div></div>' + (vipText ? '<div style="font-size:9.5px; color:var(--warn); margin-top:5px; font-weight:600;">' + vipText + '</div>' : '') + (u.activatedEmails && u.activatedEmails.length > 0 ? '<details style="margin-top:5px;"><summary style="font-size:9.5px; color:var(--info); cursor:pointer;">' + u.activatedEmails.length + ' email</summary><div style="margin-top:3px; padding-left:6px;">' + u.activatedEmails.slice(0, 10).map(e => '<div class="mono" style="font-size:9px; color:var(--text-2); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">• ' + escapeHtml(e) + '</div>').join('') + (u.activatedEmails.length > 10 ? '<div style="font-size:9px; color:var(--text-2); font-style:italic;">... +' + (u.activatedEmails.length - 10) + '</div>' : '') + '</div></details>' : '') + '<div style="display:flex; gap:4px; margin-top:6px; padding-top:6px; border-top:1px solid var(--line);"><button onclick="quickSetVip(\\'' + safeUser + '\\')" class="btn btn-ghost btn-xs" style="flex:1;">VIP</button><button onclick="copyUsername(\\'' + safeUser + '\\')" class="btn btn-ghost btn-xs" style="flex:1;">Copy</button>' + (u.isAdmin && u.username === loggedInUsername ? '' : '<button onclick="deleteUserAccount(\\'' + safeUser + '\\', ' + (u.isAdmin ? 'true' : 'false') + ')" class="btn btn-ghost btn-xs" style="flex:1; color:var(--err);">Hapus</button>') + '</div></div>';
+    return '<div style="padding:8px 10px; background:var(--bg-0); border:1px solid ' + borderColor + '; border-radius:7px;"><div style="display:flex; justify-content:space-between; align-items:flex-start; gap:6px; margin-bottom:5px;"><div style="flex:1; min-width:0;"><div style="display:flex; align-items:center; gap:5px; flex-wrap:wrap;"><span class="mono" style="font-weight:700; color:var(--text-0); font-size:11.5px;">' + escapeHtml(u.username) + '</span><span class="badge ' + badgeClass + '" style="font-size:9px;">' + badgeText + '</span></div><div style="font-size:9.5px; color:var(--text-2); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; margin-top:1px;">' + escapeHtml(u.email) + '</div></div></div><div style="display:grid; grid-template-columns:1fr 1fr; gap:5px; font-size:9.5px;"><div style="padding:5px; background:var(--info-soft); border-radius:5px;"><div style="color:var(--text-2); font-size:8px; text-transform:uppercase; font-weight:700;">Limit Request</div><div class="mono" style="color:' + quotaColor + '; font-weight:700;">' + quotaText + '</div></div><div style="padding:5px; background:var(--accent-soft); border-radius:5px;"><div style="color:var(--text-2); font-size:8px; text-transform:uppercase; font-weight:700;">Sisa Request</div><div class="mono" style="color:var(--accent-text); font-weight:700;">' + resetText + '</div></div></div>' + (vipText ? '<div style="font-size:9.5px; color:var(--warn); margin-top:5px; font-weight:600;">' + vipText + '</div>' : '') + (u.activatedEmails && u.activatedEmails.length > 0 ? '<details style="margin-top:5px;"><summary style="font-size:9.5px; color:var(--info); cursor:pointer;">' + u.activatedEmails.length + ' email</summary><div style="margin-top:3px; padding-left:6px;">' + u.activatedEmails.slice(0, 10).map(e => '<div class="mono" style="font-size:9px; color:var(--text-2); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">• ' + escapeHtml(e) + '</div>').join('') + (u.activatedEmails.length > 10 ? '<div style="font-size:9px; color:var(--text-2); font-style:italic;">... +' + (u.activatedEmails.length - 10) + '</div>' : '') + '</div></details>' : '') + '<div style="display:flex; gap:4px; margin-top:6px; padding-top:6px; border-top:1px solid var(--line);"><button onclick="quickSetVip(\\'' + safeUser + '\\')" class="btn btn-ghost btn-xs" style="flex:1;">VIP</button><button onclick="copyUsername(\\'' + safeUser + '\\')" class="btn btn-ghost btn-xs" style="flex:1;">Copy</button>' + (u.isAdmin && u.username === loggedInUsername ? '' : '<button onclick="deleteUserAccount(\\'' + safeUser + '\\', ' + (u.isAdmin ? 'true' : 'false') + ')" class="btn btn-ghost btn-xs" style="flex:1; color:var(--err);">Hapus</button>') + '</div></div>';
   }).join('');
 }
 
@@ -6474,7 +6621,7 @@ function renderUserAnnouncements(data) {
   if (!container) return;
   if (data.success && Object.keys(data.announcements).length > 0) {
     const entries = Object.entries(data.announcements).sort((a,b) => b[1].timestamp - a[1].timestamp);
-    container.innerHTML = entries.map(([id, val]) => '<div style="padding:11px 13px; background:var(--accent-soft); border:1px solid rgba(59,125,230,0.2); border-radius:9px;"><div style="display:flex; justify-content:space-between; align-items:flex-start; margin-bottom:5px;"><div style="font-size:11.5px; font-weight:700; color:var(--accent);">' + escapeHtml(val.title) + '</div><div class="mono" style="font-size:9px; color:var(--text-2);">' + new Date(val.timestamp).toLocaleDateString('id-ID') + '</div></div><div style="font-size:11px; color:var(--text-1); line-height:1.5; white-space:pre-line;">' + escapeHtml(val.content) + '</div></div>').join('');
+    container.innerHTML = entries.map(([id, val]) => '<div style="padding:11px 13px; background:var(--accent-soft); border:1px solid rgba(59,125,230,0.2); border-radius:9px;"><div style="display:flex; justify-content:space-between; align-items:flex-start; margin-bottom:5px;"><div style="font-size:11.5px; font-weight:700; color:var(--accent-text);">' + escapeHtml(val.title) + '</div><div class="mono" style="font-size:9px; color:var(--text-2);">' + new Date(val.timestamp).toLocaleDateString('id-ID') + '</div></div><div style="font-size:11px; color:var(--text-1); line-height:1.5; white-space:pre-line;">' + escapeHtml(val.content) + '</div></div>').join('');
   } else container.innerHTML = '<p style="font-size:11px; color:var(--text-2); text-align:center; padding:12px; font-style:italic;">Belum ada</p>';
 }
 
@@ -6688,6 +6835,41 @@ ${BANGGUS_AI_UI}
 // SERVER
 // ==========================================
 const PORT = process.env.PORT || 3001;
+
+// ====== VALIDASI LINK TOKEN NETFLIX ======
+// Menerima link redirect Netflix asli seperti:
+//   https://netflix.com/unsupported?nftoken=....
+// maupun link domain lain selama formatnya https:// yang valid.
+// Menandai juga apakah link cocok dengan pola token Netflix resmi (nftoken=...),
+// supaya admin bisa tahu mana yang "dikenali" vs sekadar https biasa.
+const NETFLIX_HOST_RE = /(^|\.)netflix\.com$/i;
+function sanitizeTokenLinkRaw(raw) {
+  // Buang karakter invisible/zero-width yang suka ikut ter-copy dari WhatsApp/Telegram
+  // (U+200B..U+200D, U+FEFF) dan whitespace aneh (NBSP) yang membuat new URL() gagal,
+  // lalu rapikan spasi yang mungkin tersisip saat link panjang ter-wrap saat disalin.
+  return String(raw || '')
+    .replace(/[​-‍﻿]/g, '')
+    .replace(/ /g, ' ')
+    .trim()
+    .replace(/\s+/g, ''); // link token tidak pernah mengandung spasi asli
+}
+function parseNetflixTokenLink(raw) {
+  const cleanedRaw = sanitizeTokenLinkRaw(raw);
+  if (!cleanedRaw) return { ok: false, reason: 'Baris kosong.' };
+  let u;
+  try { u = new URL(cleanedRaw); } catch (e) { return { ok: false, reason: 'Bukan URL yang valid.' }; }
+  if (u.protocol !== 'https:') return { ok: false, reason: 'Harus menggunakan https://.' };
+  const isNetflixHost = NETFLIX_HOST_RE.test(u.hostname);
+  const hasNfToken = u.searchParams.has('nftoken') && u.searchParams.get('nftoken').length > 0;
+  const isRecognizedNetflixToken = isNetflixHost && hasNfToken;
+  return { ok: true, link: u.toString(), isRecognizedNetflixToken };
+}
+function isValidStoredTokenLink(link) {
+  // Dipakai saat generate: terima https:// apapun (kompatibel dengan stok lama),
+  // tapi ini sudah cukup longgar untuk menerima link seperti
+  // https://netflix.com/unsupported?nftoken=... apa adanya.
+  return /^https:\/\//i.test(String(link || ''));
+}
 
 function jsonResponse(res, code, data) {
   const body = JSON.stringify(data);
@@ -7394,6 +7576,75 @@ const server = http.createServer(async (req, res) => {
       settings[featureKey] = { enabled: !!p.enabled, vipOnly: !!p.vipOnly };
       await saveFeatureAccessToDb(settings);
       jsonResponse(res, 200, { success:true, message:'Pengaturan fitur diperbarui.', features:settings });
+
+    } else if (parsedUrl.pathname === '/api/netflix/history' && req.method === 'GET') {
+      const username = String(parsedUrl.searchParams.get('username') || '').toLowerCase();
+      const token = parsedUrl.searchParams.get('token') || '';
+      if (!username || !(await validateSessionToken(username, token))) return jsonResponse(res, 401, { success:false, message:'Sesi tidak valid.' });
+      const snap = await get(child(ref(db), 'netflixHistory/' + username));
+      const history = snap.exists() ? Object.values(snap.val()).sort((a,b)=>(b.timestamp||0)-(a.timestamp||0)).slice(0,100) : [];
+      return jsonResponse(res, 200, { success:true, history });
+
+    } else if (parsedUrl.pathname === '/api/netflix/generate' && req.method === 'POST') {
+      let payload; try { payload = JSON.parse(await readBody(req) || '{}'); } catch(e) { return jsonResponse(res,400,{success:false,message:'Format request tidak valid.'}); }
+      const username = String(payload.username || '').toLowerCase();
+      if (!username || !(await validateSessionToken(username, payload.token || ''))) return jsonResponse(res,401,{success:false,message:'Sesi tidak valid.'});
+      if (currentServerStatus !== 'online') return jsonResponse(res,503,{success:false,message:'Server offline!'});
+      let quota; try { quota = await consumeFeatureQuota(username, 'netflixPremium'); } catch(e) { return jsonResponse(res,e.statusCode || 500,{success:false,message:e.message}); }
+      try {
+        const poolRef = ref(db, 'netflixTokens');
+        let selectedId = null;
+        const tx = await runTransaction(poolRef, current => {
+          const pool = current && typeof current === 'object' ? current : {};
+          const ids = Object.keys(pool).filter(id => pool[id] && pool[id].used !== true && isValidStoredTokenLink(pool[id].link));
+          if (!ids.length) return;
+          selectedId = ids[crypto.randomInt(0, ids.length)];
+          pool[selectedId] = { ...pool[selectedId], used:true, usedBy:username, usedAt:Date.now() };
+          return pool;
+        }, { applyLocally:false });
+        const pool = tx.snapshot.exists() ? tx.snapshot.val() : {};
+        const assigned = selectedId ? pool[selectedId] : null;
+        if (!tx.committed || !assigned) {
+          try { await refillQuotaIfNeeded(username, quota.quotaEntry); } catch(e) {}
+          return jsonResponse(res, 409, { success:false, message:'Stok token Netflix sedang kosong. Limit request dikembalikan.' });
+        }
+        const historyId = 'nf_' + crypto.randomBytes(12).toString('hex');
+        const entry = { id:historyId, username, link:String(assigned.link), timestamp:Date.now(), status:'generated', plan:'Premium' };
+        await set(ref(db, 'netflixHistory/' + username + '/' + historyId), entry);
+        const u=await getUserFromDb(username); const used=u&&u.activatedEmails?u.activatedEmails.length:0; const total=u?Number(u.baseQuota||BASE_QUOTA)+Number(u.bonusQuota||0):quota.totalQuota;
+        return jsonResponse(res,200,{success:true,message:'Link Netflix Premium berhasil diberikan.',link:entry.link,history:entry,quotaInfo:{usedQuota:used,totalQuota:total,remainingRequests:Math.max(0,(total-used)*10)}});
+      } catch(e) {
+        try { await refillQuotaIfNeeded(username, quota.quotaEntry); } catch(ignore) {}
+        console.error('[NETFLIX] generate error:',e && e.message);
+        return jsonResponse(res,500,{success:false,message:'Gagal mengambil token Netflix. Limit request dikembalikan jika masih dapat dipulihkan.'});
+      }
+
+    } else if (parsedUrl.pathname === '/api/admin/netflix/tokens' && req.method === 'GET') {
+      const username=String(parsedUrl.searchParams.get('username')||'').toLowerCase(), token=parsedUrl.searchParams.get('token')||'';
+      if (!(await validateSessionToken(username,token))) return jsonResponse(res,401,{success:false,message:'Sesi tidak valid.'});
+      const admin=await getUserFromDb(username); if (!admin || !admin.isAdmin) return jsonResponse(res,403,{success:false,message:'Akses ditolak!'});
+      const snap=await get(child(ref(db),'netflixTokens')); const pool=snap.exists()?snap.val():{}; const tokens=Object.entries(pool).map(([id,v])=>({id,link:v.link,used:!!v.used,usedBy:v.usedBy||null,usedAt:v.usedAt||null,validFormat:isValidStoredTokenLink(v.link)}));
+      const invalidFormatCount = tokens.filter(x=>!x.validFormat).length;
+      return jsonResponse(res,200,{success:true,total:tokens.length,available:tokens.filter(x=>!x.used && x.validFormat).length,used:tokens.filter(x=>x.used).length,invalidFormat:invalidFormatCount,tokens:tokens.sort((a,b)=>Number(a.used)-Number(b.used))});
+
+    } else if (parsedUrl.pathname === '/api/admin/netflix/tokens' && req.method === 'POST') {
+      let p; try { p=JSON.parse(await readBody(req)||'{}'); } catch(e) { return jsonResponse(res,400,{success:false,message:'Format request tidak valid.'}); }
+      const username=String(p.username||'').toLowerCase();
+      if (!(await validateSessionToken(username,p.token||''))) return jsonResponse(res,401,{success:false,message:'Sesi tidak valid.'});
+      const admin=await getUserFromDb(username); if (!admin || !admin.isAdmin) return jsonResponse(res,403,{success:false,message:'Akses ditolak!'});
+      const links=Array.isArray(p.links)?p.links:[]; if (!links.length || links.length>5000) return jsonResponse(res,400,{success:false,message:'Masukkan 1 sampai 5.000 link per batch.'});
+      const clean=[]; const rejected=[]; let recognizedNetflixCount=0;
+      links.forEach((raw,idx)=>{
+        const parsed = parseNetflixTokenLink(raw);
+        if (!parsed.ok) { rejected.push({ line: idx+1, value: String(raw||'').slice(0,80), reason: parsed.reason }); return; }
+        if (parsed.isRecognizedNetflixToken) recognizedNetflixCount++;
+        clean.push(parsed.link);
+      });
+      if (!clean.length) return jsonResponse(res,400,{success:false,message:'Tidak ada link HTTPS yang valid.',rejected});
+      const poolRef=ref(db,'netflixTokens'); const tx=await runTransaction(poolRef,current=>{ const pool=current&&typeof current==='object'?current:{}; clean.forEach(link=>{ const id='nf_'+crypto.randomBytes(12).toString('hex'); pool[id]={link,used:false,addedBy:username,addedAt:Date.now()}; }); return pool; },{applyLocally:false});
+      if (!tx.committed) return jsonResponse(res,500,{success:false,message:'Gagal menyimpan stok token.'});
+      const msg = clean.length+' link token berhasil ditambahkan ke stok'+(recognizedNetflixCount?' ('+recognizedNetflixCount+' dikenali sebagai link token Netflix resmi)':'')+'.'+(rejected.length?' '+rejected.length+' baris ditolak.':'');
+      return jsonResponse(res,200,{success:true,message:msg,added:clean.length,recognizedNetflix:recognizedNetflixCount,rejected});
 
     } else if (parsedUrl.pathname === '/api/capcut-pro' && req.method === 'GET') {
       const username = String(parsedUrl.searchParams.get('username') || '').toLowerCase();
