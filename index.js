@@ -3491,7 +3491,7 @@ const htmlTemplate = `<!DOCTYPE html>
       </div>
       <div class="card" style="padding:14px;display:flex;flex-direction:column;gap:10px;">
         <div style="display:flex;justify-content:space-between;align-items:center;"><div class="section-head" style="margin:0;">Riwayat Netflix</div><button onclick="loadNetflixHistory()" class="btn btn-ghost btn-xs">↻ Refresh</button></div>
-        <div id="netflix-history-list" style="display:flex;flex-direction:column;gap:9px;"><div style="font-size:11px;color:var(--text-2);text-align:center;padding:12px;">Memuat riwayat...</div></div>
+        <div id="netflix-history-list" style="display:flex;flex-direction:column;gap:9px;max-height:420px;overflow-y:auto;overscroll-behavior:contain;padding-right:4px;-webkit-overflow-scrolling:touch;"><div style="font-size:11px;color:var(--text-2);text-align:center;padding:12px;">Memuat riwayat...</div></div>
       </div>
     </div>
 
@@ -7594,7 +7594,9 @@ const server = http.createServer(async (req, res) => {
       try {
         const poolRef = ref(db, 'netflixTokens');
         let selectedId = null;
+        let fallbackLink = null; // dipakai bila stok habis: berikan link yang sama (link terakhir yang dibagikan)
         const tx = await runTransaction(poolRef, current => {
+          selectedId = null; fallbackLink = null; // reset tiap kali fungsi dipanggil ulang oleh Firebase
           const pool = current && typeof current === 'object' ? current : {};
           const ids = Object.keys(pool).filter(id => pool[id] && pool[id].used !== true && isValidStoredTokenLink(pool[id].link));
           // PENTING: jangan `return;` (abort) di sini. Pada percobaan pertama Firebase
@@ -7605,19 +7607,28 @@ const server = http.createServer(async (req, res) => {
           // ada pun selalu terbaca "kosong". Dengan mengembalikan `pool` apa adanya
           // (tanpa perubahan), Firebase akan membandingkan dengan nilai asli di server
           // dan otomatis memanggil ulang fungsi ini dengan data yang benar bila berbeda.
-          if (!ids.length) return pool;
+          if (!ids.length) {
+            // Stok habis: ambil link yang paling terakhir dibagikan (tanpa mengubah stok)
+            const reusable = Object.values(pool)
+              .filter(v => v && isValidStoredTokenLink(v.link))
+              .sort((a, b) => Number(b.usedAt || b.addedAt || 0) - Number(a.usedAt || a.addedAt || 0));
+            if (reusable.length) fallbackLink = String(reusable[0].link);
+            return pool;
+          }
           selectedId = ids[crypto.randomInt(0, ids.length)];
           pool[selectedId] = { ...pool[selectedId], used:true, usedBy:username, usedAt:Date.now() };
           return pool;
         }, { applyLocally:false });
         const pool = tx.snapshot.exists() ? tx.snapshot.val() : {};
-        const assigned = selectedId ? pool[selectedId] : null;
-        if (!tx.committed || !assigned) {
+        let assigned = selectedId && tx.committed ? pool[selectedId] : null;
+        let reused = false;
+        if (!assigned && !selectedId && fallbackLink) { assigned = { link: fallbackLink }; reused = true; }
+        if (!assigned) {
           try { await refillQuotaIfNeeded(username, quota.quotaEntry); } catch(e) {}
           return jsonResponse(res, 409, { success:false, message:'Stok token Netflix sedang kosong. Limit request dikembalikan.' });
         }
         const historyId = 'nf_' + crypto.randomBytes(12).toString('hex');
-        const entry = { id:historyId, username, link:String(assigned.link), timestamp:Date.now(), status:'generated', plan:'Premium' };
+        const entry = { id:historyId, username, link:String(assigned.link), timestamp:Date.now(), status:'generated', plan:'Premium', reused: reused };
         await set(ref(db, 'netflixHistory/' + username + '/' + historyId), entry);
         const u=await getUserFromDb(username); const used=u&&u.activatedEmails?u.activatedEmails.length:0; const total=u?Number(u.baseQuota||BASE_QUOTA)+Number(u.bonusQuota||0):quota.totalQuota;
         return jsonResponse(res,200,{success:true,message:'Link Netflix Premium berhasil diberikan.',link:entry.link,history:entry,quotaInfo:{usedQuota:used,totalQuota:total,remainingRequests:Math.max(0,(total-used)*10)}});
