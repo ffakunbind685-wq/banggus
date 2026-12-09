@@ -7597,7 +7597,15 @@ const server = http.createServer(async (req, res) => {
         const tx = await runTransaction(poolRef, current => {
           const pool = current && typeof current === 'object' ? current : {};
           const ids = Object.keys(pool).filter(id => pool[id] && pool[id].used !== true && isValidStoredTokenLink(pool[id].link));
-          if (!ids.length) return;
+          // PENTING: jangan `return;` (abort) di sini. Pada percobaan pertama Firebase
+          // selalu memanggil fungsi ini dengan current=null (belum ada cache lokal,
+          // apalagi di lingkungan serverless/Vercel yang stateless per-request).
+          // Kalau kita abort saat itu, transaksi dibatalkan total sebelum sempat
+          // mencocokkan dengan data ASLI di server — sehingga stok yang sebenarnya
+          // ada pun selalu terbaca "kosong". Dengan mengembalikan `pool` apa adanya
+          // (tanpa perubahan), Firebase akan membandingkan dengan nilai asli di server
+          // dan otomatis memanggil ulang fungsi ini dengan data yang benar bila berbeda.
+          if (!ids.length) return pool;
           selectedId = ids[crypto.randomInt(0, ids.length)];
           pool[selectedId] = { ...pool[selectedId], used:true, usedBy:username, usedAt:Date.now() };
           return pool;
