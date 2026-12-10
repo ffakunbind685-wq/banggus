@@ -95,10 +95,10 @@ const CHANNEL_VOTE_REFUND_ON_FAIL = false;
 const FEATURE_ACCESS_DEFAULTS = {
   generator: { enabled: true, vipOnly: false },
   hdfoto: { enabled: true, vipOnly: false },
-  hdvideo: { enabled: true, vipOnly: false },
   capcutPro: { enabled: true, vipOnly: false },
   instagramLikes: { enabled: true, vipOnly: false },
   channelVote: { enabled: true, vipOnly: false },
+  whatsappReact: { enabled: true, vipOnly: false },
   netflixPremium: { enabled: true, vipOnly: false },
   orders: { enabled: true, vipOnly: false },
   vipshop: { enabled: true, vipOnly: false },
@@ -109,7 +109,7 @@ const FEATURE_ACCESS_DEFAULTS = {
   contact: { enabled: true, vipOnly: false }
 };
 // Fitur yang dapat dikontrol admin melalui panel akses fitur.
-const ADMIN_CONTROLLABLE_FEATURES = ['generator', 'hdfoto', 'hdvideo', 'capcutPro', 'instagramLikes', 'channelVote', 'netflixPremium'];
+const ADMIN_CONTROLLABLE_FEATURES = ['generator', 'hdfoto', 'capcutPro', 'instagramLikes', 'channelVote', 'whatsappReact', 'netflixPremium'];
 function resolveFeatureId(id) {
   const s = String(id || '').toLowerCase();
   return ADMIN_CONTROLLABLE_FEATURES.find(f => f.toLowerCase() === s) || null;
@@ -367,6 +367,871 @@ async function sendChannelVotes(channelUrl, optionNumber, count) {
   return result;
 }
 
+// ====== WHATSAPP REACTION ENGINE (digabung dari gemini-code) ======
+let WhatsAppProxyAgent, whatsappUndiciFetch;
+try { ({ ProxyAgent: WhatsAppProxyAgent, fetch: whatsappUndiciFetch } = require('undici')); } catch (e) { console.error('[WHATSAPP REACT] Paket undici belum tersedia. Jalankan: npm install undici'); }
+const BASE_URL = 'https://react.saurusofficial.co';
+const DEFAULT_CHANNEL_POST_URL = 'https://whatsapp.com/channel/0029VbCox0f17Emr10Bdlj0V/7697';
+const DEFAULT_EMOJIS = ['❤️', '👍'];
+const ALLOWED_HOSTS = new Set(['whatsapp.com', 'www.whatsapp.com']);
+
+const PROBE_TIMEOUT_MS = 6000;
+const ACTION_TIMEOUT_MS = 20000;
+const PROBE_CONCURRENCY = 10;
+
+const RAW_PROXIES = [
+  '45.38.107.97:6014:qjzmkmou:zh86j4ufear8',
+  '198.23.243.226:6361:qjzmkmou:zh86j4ufear8',
+  '38.154.185.97:6370:qjzmkmou:zh86j4ufear8',
+  '198.46.161.42:5092:qjzmkmou:zh86j4ufear8',
+  '64.137.10.153:5803:qjzmkmou:zh86j4ufear8',
+  '104.164.49.38:7693:qjzmkmou:zh86j4ufear8',
+  '23.26.71.145:5628:qjzmkmou:zh86j4ufear8',
+  '104.239.107.47:5699:qjzmkmou:zh86j4ufear8',
+  '23.27.208.120:5830:qjzmkmou:zh86j4ufear8',
+  '23.229.19.94:8689:qjzmkmou:zh86j4ufear8',
+  '45.38.107.97:6014:xxuqjgbr:inr8p3r6lcm1',
+  '198.23.243.226:6361:xxuqjgbr:inr8p3r6lcm1',
+  '38.154.185.97:6370:xxuqjgbr:inr8p3r6lcm1',
+  '198.46.161.42:5092:xxuqjgbr:inr8p3r6lcm1',
+  '64.137.10.153:5803:xxuqjgbr:inr8p3r6lcm1',
+  '104.164.49.38:7693:xxuqjgbr:inr8p3r6lcm1',
+  '23.26.71.145:5628:xxuqjgbr:inr8p3r6lcm1',
+  '104.239.107.47:5699:xxuqjgbr:inr8p3r6lcm1',
+  '23.27.208.120:5830:xxuqjgbr:inr8p3r6lcm1',
+  '23.229.19.94:8689:xxuqjgbr:inr8p3r6lcm1',
+];
+
+const HTML_HEADERS = {
+  'User-Agent':
+    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36',
+  Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+  'Accept-Language': 'id-ID,id;q=0.9,en-US;q=0.8,en;q=0.7',
+};
+
+const API_HEADERS = {
+  'User-Agent':
+    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36',
+  Accept: 'application/json',
+  'Accept-Language': 'id-ID,id;q=0.9,en-US;q=0.8,en;q=0.7',
+  Referer: `${BASE_URL}/free`,
+  Origin: BASE_URL,
+  'Sec-Fetch-Dest': 'empty',
+  'Sec-Fetch-Mode': 'cors',
+  'Sec-Fetch-Site': 'same-origin',
+};
+
+async function safeJson(res) {
+  const text = await res.text();
+  try {
+    return { ok: true, data: JSON.parse(text), raw: text };
+  } catch {
+    return { ok: false, data: null, raw: text };
+  }
+}
+
+function parseChannelPostUrl(rawInput) {
+  const trimmed = String(rawInput || '').trim();
+  if (!trimmed) {
+    throw new Error(
+      'URL postingan saluran wajib diisi. Contoh: https://whatsapp.com/channel/0029Vb6nYKX0QeasS3d8ku31/102',
+    );
+  }
+
+  let parsed;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new Error('Format URL tidak valid.');
+  }
+
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+    throw new Error('URL harus menggunakan protokol http atau https.');
+  }
+
+  const host = parsed.hostname.toLowerCase();
+  if (!ALLOWED_HOSTS.has(host)) {
+    throw new Error('Hanya mendukung URL whatsapp.com/channel/...');
+  }
+
+  const parts = parsed.pathname.split('/').filter(Boolean);
+  if (parts.length < 3 || parts[0].toLowerCase() !== 'channel') {
+    throw new Error(
+      'URL harus mengarah ke postingan saluran WhatsApp (format: https://whatsapp.com/channel/<channelId>/<postId>).',
+    );
+  }
+
+  const channelId = parts[1];
+  const postId = parts[2];
+  if (!/^[A-Za-z0-9_-]{10,40}$/.test(channelId) || !/^\d+$/.test(postId)) {
+    throw new Error('Channel ID atau Post ID WhatsApp tidak valid.');
+  }
+
+  return {
+    url: `https://whatsapp.com/channel/${channelId}/${postId}`,
+    channel_id: channelId,
+    post_id: postId,
+  };
+}
+
+function normalizeEmojis(rawInput) {
+  if (!rawInput) return [...DEFAULT_EMOJIS];
+
+  const list = Array.isArray(rawInput) ? rawInput : String(rawInput).split(/[\s,]+/);
+
+  const unique = [];
+  const seen = new Set();
+  for (const item of list) {
+    const clean = String(item || '').trim();
+    if (!clean || seen.has(clean)) continue;
+    seen.add(clean);
+    unique.push(clean);
+    if (unique.length >= 20) break;
+  }
+
+  return unique.length > 0 ? unique : [...DEFAULT_EMOJIS];
+}
+
+function parseProxy(raw) {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) return null;
+
+  if (/^https?:\/\//i.test(trimmed)) {
+    try {
+      const u = new URL(trimmed);
+      const port = Number(u.port || (u.protocol === 'https:' ? 443 : 80));
+      const user = decodeURIComponent(u.username || '');
+      const pass = decodeURIComponent(u.password || '');
+      if (!u.hostname || !port || !user || !pass) return null;
+      return {
+        raw: trimmed,
+        id: `${u.hostname}:${port}`,
+        host: u.hostname,
+        port,
+        username: user,
+        masked: `${user}:***@${u.hostname}:${port}`,
+        proxyUrl: `http://${encodeURIComponent(user)}:${encodeURIComponent(pass)}@${u.hostname}:${port}`,
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  const parts = trimmed.split(':');
+  if (parts.length !== 4) return null;
+  const [host, portRaw, user, pass] = parts;
+  const port = Number(portRaw);
+  if (!host || !Number.isInteger(port) || port < 1 || port > 65535 || !user || !pass) {
+    return null;
+  }
+
+  return {
+    raw: trimmed,
+    id: `${host}:${port}`,
+    host,
+    port,
+    username: user,
+    masked: `${user}:***@${host}:${port}`,
+    proxyUrl: `http://${encodeURIComponent(user)}:${encodeURIComponent(pass)}@${host}:${port}`,
+  };
+}
+
+function makeFingerprint(proxyId) {
+  return crypto.createHash('sha256').update(`saurus-fp:${proxyId}:`).digest('hex');
+}
+
+function collectCookies(jar, headers) {
+  const list = typeof headers.getSetCookie === 'function' ? headers.getSetCookie() : [];
+  for (const item of list) {
+    const pair = item.split(';')[0]?.trim();
+    if (!pair) continue;
+    const eqIndex = pair.indexOf('=');
+    if (eqIndex > 0) {
+      jar.set(pair.slice(0, eqIndex).trim(), pair.slice(eqIndex + 1).trim());
+    }
+  }
+}
+
+function formatCookies(jar) {
+  return Array.from(jar.entries())
+    .map(([k, v]) => `${k}=${v}`)
+    .join('; ');
+}
+
+function solveSaurusPow(nonce, salt, difficulty = 4) {
+  const safeDifficulty = Math.max(1, Math.min(6, Number(difficulty) || 4));
+  const prefix = '0'.repeat(safeDifficulty);
+  const start = Date.now();
+  for (let i = 0; i < 5_000_000; i += 1) {
+    const hash = crypto.createHash('sha256').update(`${nonce}${salt}${i}`).digest('hex');
+    if (hash.startsWith(prefix)) {
+      return {
+        solution: String(i),
+        hash,
+        solve_time_ms: Date.now() - start,
+      };
+    }
+  }
+  throw new Error('Gagal menyelesaikan Proof-of-Work challenge Saurus.');
+}
+
+function formatQuota(quota) {
+  if (!quota || typeof quota !== 'object') return null;
+  return {
+    used: quota.used ?? 0,
+    limit: quota.limit ?? 1,
+    remaining: quota.remaining ?? 0,
+    resetIn: quota.resetIn ?? null,
+  };
+}
+
+function formatChannelInfo(rawChannel) {
+  if (!rawChannel || typeof rawChannel !== 'object') return null;
+  return {
+    name: rawChannel.name ?? null,
+    subscribers: rawChannel.subscribers ?? 0,
+    verification: rawChannel.verification ?? 'UNVERIFIED',
+    pictureUrl: rawChannel.pictureUrl ?? null,
+    reactionMode: rawChannel.reactionMode ?? null,
+    supportsAllEmoji: Boolean(rawChannel.supportsAllEmoji),
+    blockedEmojis: Array.isArray(rawChannel.blockedEmojis) ? rawChannel.blockedEmojis : [],
+  };
+}
+
+function isSaurusQuotaExhausted(status, payload) {
+  const code = typeof payload?.code === 'string' ? payload.code.toUpperCase() : '';
+  if (
+    code === 'FREE_QUOTA_EXCEEDED' ||
+    code === 'DAILY_LIMIT_REACHED' ||
+    code === 'DAILY_LIMIT_EXCEEDED'
+  ) {
+    return true;
+  }
+  if (code === 'COOLDOWN' || code === 'COOLDOWN_ACTIVE') {
+    return false;
+  }
+  const msg = typeof payload?.message === 'string' ? payload.message.toLowerCase() : '';
+  if (
+    (msg.includes('kuota') && msg.includes('habis')) ||
+    (msg.includes('quota') && (msg.includes('exceeded') || msg.includes('used up')))
+  ) {
+    return true;
+  }
+  return status === 429 && (code.includes('QUOTA') || code.includes('LIMIT'));
+}
+
+function isChannelRestricted(payload) {
+  const code = typeof payload?.code === 'string' ? payload.code.toUpperCase() : '';
+  return code === 'CHANNEL_REACTION_RESTRICTED';
+}
+
+function getAllowedEmojis(emojis, channel) {
+  if (!channel) return emojis;
+  if (channel.supportsAllEmoji || channel.reactionMode === 'ALL') {
+    return emojis;
+  }
+  const blocked = new Set(channel.blockedEmojis || []);
+  const allowed = emojis.filter((e) => !blocked.has(e));
+  return allowed.length > 0 ? allowed : [emojis[0]];
+}
+
+async function acquireSiteToken(agent, jar, timeoutMs) {
+  const res = await whatsappUndiciFetch(`${BASE_URL}/`, {
+    dispatcher: agent,
+    signal: AbortSignal.timeout(timeoutMs),
+    headers: HTML_HEADERS,
+  });
+  collectCookies(jar, res.headers);
+  await res.body?.cancel().catch(() => {});
+  return res.ok && jar.size > 0;
+}
+
+async function probeSaurusProxy(proxy) {
+  const agent = new WhatsAppProxyAgent(proxy.proxyUrl);
+  const jar = new Map();
+  const start = Date.now();
+
+  try {
+    const hasToken = await acquireSiteToken(agent, jar, PROBE_TIMEOUT_MS);
+    if (!hasToken) {
+      return {
+        proxy,
+        active: false,
+        latencyMs: Date.now() - start,
+        reason: 'Gagal mendapatkan cookie sesi saurus_st',
+      };
+    }
+
+    const fp = makeFingerprint(proxy.id);
+    const res = await whatsappUndiciFetch(`${BASE_URL}/api/quota?fp=${encodeURIComponent(fp)}`, {
+      dispatcher: agent,
+      signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
+      headers: {
+        ...API_HEADERS,
+        Cookie: formatCookies(jar),
+      },
+    });
+    const latencyMs = Date.now() - start;
+    if (!res.ok) {
+      return { proxy, active: false, latencyMs, reason: `HTTP ${res.status}` };
+    }
+
+    const parsed = await safeJson(res);
+    const quota = parsed.data;
+    if (!parsed.ok || typeof quota?.limit !== 'number' || typeof quota?.remaining !== 'number') {
+      return { proxy, active: false, latencyMs, reason: 'Payload /api/quota tidak valid' };
+    }
+
+    return {
+      proxy,
+      active: true,
+      fp,
+      latencyMs,
+      quota: formatQuota(quota),
+    };
+  } catch (err) {
+    return {
+      proxy,
+      active: false,
+      latencyMs: Date.now() - start,
+      reason: err?.cause?.message || err?.message || 'Koneksi gagal',
+    };
+  } finally {
+    await agent.close();
+  }
+}
+
+function summarizePool(totalConfigured, activeProxies, inactiveCount) {
+  return {
+    total_configured: totalConfigured,
+    active_unique_ips: activeProxies.length,
+    available_ips: activeProxies.filter((p) => (p.quota?.remaining || 0) > 0).length,
+    exhausted_ips: activeProxies.filter((p) => (p.quota?.remaining || 0) <= 0).length,
+    inactive_entries: inactiveCount,
+    total_daily_limit: activeProxies.reduce((acc, p) => acc + (p.quota?.limit || 0), 0),
+    total_used: activeProxies.reduce((acc, p) => acc + (p.quota?.used || 0), 0),
+    total_remaining: activeProxies.reduce((acc, p) => acc + (p.quota?.remaining || 0), 0),
+  };
+}
+
+async function checkActiveProxies(rawList = RAW_PROXIES) {
+  const parsed = rawList.map(parseProxy).filter(Boolean);
+  const probes = [];
+
+  for (let i = 0; i < parsed.length; i += PROBE_CONCURRENCY) {
+    const chunk = parsed.slice(i, i + PROBE_CONCURRENCY);
+    const settled = await Promise.all(chunk.map(probeSaurusProxy));
+    probes.push(...settled);
+  }
+
+  const byIp = new Map();
+  const inactive = [];
+
+  for (const r of probes) {
+    if (!r.active) {
+      inactive.push({
+        id: r.proxy.id,
+        masked: r.proxy.masked,
+        reason: r.reason,
+      });
+      continue;
+    }
+    const bucket = byIp.get(r.proxy.id) || [];
+    bucket.push(r);
+    byIp.set(r.proxy.id, bucket);
+  }
+
+  const activeProxies = [];
+  for (const group of byIp.values()) {
+    group.sort((a, b) => a.latencyMs - b.latencyMs);
+    const best = group[0];
+    activeProxies.push({
+      ...best.proxy,
+      backups: group.slice(1).map((item) => item.proxy),
+      fp: best.fp,
+      latencyMs: best.latencyMs,
+      quota: best.quota,
+    });
+  }
+
+  activeProxies.sort((a, b) => {
+    const remDiff = (b.quota.remaining || 0) - (a.quota.remaining || 0);
+    if (remDiff !== 0) return remDiff;
+    return a.latencyMs - b.latencyMs;
+  });
+
+  const summary = summarizePool(parsed.length, activeProxies, inactive.length);
+
+  return { summary, activeProxies, inactive };
+}
+
+async function fetchChannelViaAgent(agent, jar, postUrl) {
+  try {
+    const res = await whatsappUndiciFetch(`${BASE_URL}/api/channel?url=${encodeURIComponent(postUrl)}`, {
+      dispatcher: agent,
+      signal: AbortSignal.timeout(ACTION_TIMEOUT_MS),
+      headers: {
+        ...API_HEADERS,
+        ...(jar.size ? { Cookie: formatCookies(jar) } : {}),
+      },
+    });
+    collectCookies(jar, res.headers);
+    if (!res.ok) return null;
+    const parsed = await safeJson(res);
+    return parsed.ok && parsed.data?.channel ? formatChannelInfo(parsed.data.channel) : null;
+  } catch {
+    return null;
+  }
+}
+
+async function inspectChannel(rawUrl, preloadedPool = null) {
+  const target = parseChannelPostUrl(rawUrl);
+  const pool = preloadedPool || (await checkActiveProxies());
+  const proxy = pool.activeProxies[0];
+  if (!proxy) {
+    throw new Error('Tidak ada proxy aktif untuk memeriksa metadata saluran.');
+  }
+
+  const agent = new WhatsAppProxyAgent(proxy.proxyUrl);
+  const jar = new Map();
+  try {
+    const hasToken = await acquireSiteToken(agent, jar, ACTION_TIMEOUT_MS);
+    if (!hasToken) {
+      throw new Error('Gagal mendapatkan cookie sesi saurus_st.');
+    }
+
+    const res = await whatsappUndiciFetch(`${BASE_URL}/api/channel?url=${encodeURIComponent(target.url)}`, {
+      dispatcher: agent,
+      signal: AbortSignal.timeout(ACTION_TIMEOUT_MS),
+      headers: {
+        ...API_HEADERS,
+        Cookie: formatCookies(jar),
+      },
+    });
+    const parsed = await safeJson(res);
+    const json = parsed.ok ? parsed.data : { raw: parsed.raw };
+    return {
+      success: Boolean(res.ok && json?.success),
+      status: res.status,
+      url: target.url,
+      channel_id: target.channel_id,
+      post_id: target.post_id,
+      proxy: {
+        id: proxy.id,
+        masked: proxy.masked,
+        exit_ip: proxy.host,
+      },
+      channel: formatChannelInfo(json?.channel),
+      upstream: json,
+    };
+  } finally {
+    await agent.close();
+  }
+}
+
+async function executeReactionOnce(proxy, postUrl, emoji) {
+  const agent = new WhatsAppProxyAgent(proxy.proxyUrl);
+  const jar = new Map();
+  const fp = proxy.fp || makeFingerprint(proxy.id);
+
+  try {
+    const hasToken = await acquireSiteToken(agent, jar, ACTION_TIMEOUT_MS);
+    if (!hasToken) {
+      return {
+        transportOk: false,
+        quotaExhausted: false,
+        restricted: false,
+        status: 403,
+        fp,
+        quota: null,
+        channel: null,
+        pow: null,
+        upstream: null,
+        error: 'Gagal mendapatkan cookie sesi saurus_st',
+      };
+    }
+
+    const quotaRes = await whatsappUndiciFetch(`${BASE_URL}/api/quota?fp=${encodeURIComponent(fp)}`, {
+      dispatcher: agent,
+      signal: AbortSignal.timeout(ACTION_TIMEOUT_MS),
+      headers: {
+        ...API_HEADERS,
+        ...(jar.size ? { Cookie: formatCookies(jar) } : {}),
+      },
+    });
+    collectCookies(jar, quotaRes.headers);
+
+    if (!quotaRes.ok) {
+      return {
+        transportOk: false,
+        quotaExhausted: false,
+        restricted: false,
+        status: quotaRes.status,
+        fp,
+        quota: null,
+        channel: null,
+        pow: null,
+        upstream: null,
+        error: `Endpoint /api/quota mengembalikan HTTP ${quotaRes.status}`,
+      };
+    }
+
+    const quotaParsed = await safeJson(quotaRes);
+    if (!quotaParsed.ok) {
+      return {
+        transportOk: false,
+        quotaExhausted: false,
+        restricted: false,
+        status: quotaRes.status,
+        fp,
+        quota: null,
+        channel: null,
+        pow: null,
+        upstream: null,
+        error: 'Payload /api/quota bukan JSON valid',
+      };
+    }
+
+    const quota = formatQuota(quotaParsed.data);
+    if (typeof quota.remaining === 'number' && quota.remaining <= 0) {
+      return {
+        transportOk: true,
+        quotaExhausted: true,
+        restricted: false,
+        status: 429,
+        fp,
+        quota,
+        channel: null,
+        pow: null,
+        upstream: {
+          success: false,
+          code: 'FREE_QUOTA_EXCEEDED',
+          message: 'Kuota harian proxy ini sudah habis (0 remaining).',
+          quota,
+        },
+      };
+    }
+
+    const channelInfo = await fetchChannelViaAgent(agent, jar, postUrl);
+
+    const powRes = await whatsappUndiciFetch(`${BASE_URL}/api/pow`, {
+      dispatcher: agent,
+      signal: AbortSignal.timeout(ACTION_TIMEOUT_MS),
+      headers: {
+        ...API_HEADERS,
+        ...(jar.size ? { Cookie: formatCookies(jar) } : {}),
+      },
+    });
+    collectCookies(jar, powRes.headers);
+
+    if (!powRes.ok) {
+      return {
+        transportOk: false,
+        quotaExhausted: false,
+        restricted: false,
+        status: powRes.status,
+        fp,
+        quota,
+        channel: channelInfo,
+        pow: null,
+        upstream: null,
+        error: `Endpoint /api/pow mengembalikan HTTP ${powRes.status}`,
+      };
+    }
+
+    const powParsed = await safeJson(powRes);
+    if (!powParsed.ok || !powParsed.data?.nonce || !powParsed.data?.salt) {
+      return {
+        transportOk: false,
+        quotaExhausted: false,
+        restricted: false,
+        status: powRes.status,
+        fp,
+        quota,
+        channel: channelInfo,
+        pow: null,
+        upstream: null,
+        error: 'Payload /api/pow tidak valid',
+      };
+    }
+
+    const challenge = powParsed.data;
+    const solved = solveSaurusPow(challenge.nonce, challenge.salt, challenge.difficulty || 4);
+
+    const reactRes = await whatsappUndiciFetch(`${BASE_URL}/api/reaction`, {
+      method: 'POST',
+      dispatcher: agent,
+      signal: AbortSignal.timeout(ACTION_TIMEOUT_MS),
+      headers: {
+        ...API_HEADERS,
+        'Content-Type': 'application/json',
+        ...(jar.size ? { Cookie: formatCookies(jar) } : {}),
+      },
+      body: JSON.stringify({
+        url: postUrl,
+        emoji,
+        tier: 'free',
+        fp,
+        website: '',
+        pow: {
+          nonce: challenge.nonce,
+          salt: challenge.salt,
+          difficulty: challenge.difficulty,
+          expiresAt: challenge.expiresAt,
+          signature: challenge.signature,
+          solution: solved.solution,
+        },
+      }),
+    });
+
+    const reactParsed = await safeJson(reactRes);
+    const upstream = reactParsed.ok ? reactParsed.data : { raw: reactParsed.raw };
+
+    const exhausted = isSaurusQuotaExhausted(reactRes.status, upstream);
+    const restricted = isChannelRestricted(upstream);
+    const updatedQuota = upstream?.quota ? formatQuota(upstream.quota) : quota;
+
+    return {
+      transportOk: true,
+      quotaExhausted: exhausted,
+      restricted,
+      status: reactRes.status,
+      fp,
+      quota: updatedQuota,
+      channel: channelInfo || formatChannelInfo(upstream?.channel),
+      pow: {
+        nonce: challenge.nonce,
+        salt: challenge.salt,
+        difficulty: challenge.difficulty,
+        expiresAt: challenge.expiresAt,
+        solution: solved.solution,
+        solve_time_ms: solved.solve_time_ms,
+      },
+      upstream,
+    };
+  } catch (err) {
+    return {
+      transportOk: false,
+      quotaExhausted: false,
+      restricted: false,
+      status: 0,
+      fp,
+      quota: null,
+      channel: null,
+      pow: null,
+      upstream: null,
+      error: err?.cause?.message || err?.message || 'Koneksi proxy gagal',
+    };
+  } finally {
+    await agent.close();
+  }
+}
+
+async function sendReaction(rawUrl, rawEmojis, preloadedPool = null, emojiIndex = 0) {
+  const target = parseChannelPostUrl(rawUrl);
+  const requestedEmojis = normalizeEmojis(rawEmojis);
+  const pool = preloadedPool || (await checkActiveProxies());
+
+  const candidates = pool.activeProxies.filter((p) => (p.quota?.remaining || 0) > 0);
+  if (candidates.length === 0) {
+    return {
+      success: false,
+      status: 429,
+      message: 'Semua proxy aktif telah mencapai batas kuota gratis hari ini.',
+      url: target.url,
+      channel_id: target.channel_id,
+      post_id: target.post_id,
+      emojis: requestedEmojis,
+      channel: null,
+      proxy: null,
+      fp: null,
+      attempts: 0,
+      pow: null,
+      quota: null,
+      upstream: null,
+      pool: summarizePool(RAW_PROXIES.length, pool.activeProxies, pool.inactive.length),
+    };
+  }
+
+  let attempts = 0;
+  let lastResult = null;
+  let allowedEmojis = requestedEmojis;
+  let channelMeta = null;
+
+  const maxAttempts = Math.min(candidates.length, 6);
+
+  for (let i = 0; i < maxAttempts; i += 1) {
+    const proxy = candidates[i];
+    const chosenEmoji = allowedEmojis[(emojiIndex + i) % allowedEmojis.length];
+    attempts += 1;
+
+    const credList = [proxy, ...(proxy.backups || [])];
+    let exec = null;
+    let activeCred = proxy;
+    for (const cred of credList) {
+      activeCred = cred;
+      exec = await executeReactionOnce(cred, target.url, chosenEmoji);
+      if (exec.transportOk) break;
+    }
+
+    lastResult = { exec, proxy: activeCred, emojis: [chosenEmoji] };
+    if (!exec || !exec.transportOk) {
+      proxy.quota.remaining = 0;
+      continue;
+    }
+
+    if (exec.channel) {
+      channelMeta = exec.channel;
+      allowedEmojis = getAllowedEmojis(requestedEmojis, channelMeta);
+    }
+
+    if (exec.quota && typeof exec.quota.remaining === 'number') {
+      proxy.quota = exec.quota;
+    } else if (exec.quotaExhausted) {
+      proxy.quota.remaining = 0;
+    } else if (exec.upstream?.ok === true || exec.upstream?.success === true) {
+      proxy.quota.used = (proxy.quota.used || 0) + 1;
+      proxy.quota.remaining = Math.max(0, (proxy.quota.remaining || 1) - 1);
+    }
+
+    if (exec.restricted) {
+      const nextAllowed = getAllowedEmojis(requestedEmojis, channelMeta);
+      if (nextAllowed.length === 1 && nextAllowed[0] === chosenEmoji) {
+        return {
+          success: false,
+          status: exec.status,
+          message:
+            exec.upstream?.message ||
+            'Channel ini membatasi emoji dan emoji yang diminta tidak diizinkan.',
+          url: target.url,
+          channel_id: target.channel_id,
+          post_id: target.post_id,
+          emojis: [chosenEmoji],
+          channel: channelMeta,
+          proxy: {
+            id: activeCred.id,
+            masked: activeCred.masked,
+            exit_ip: activeCred.host,
+          },
+          fp: exec.fp,
+          attempts,
+          pow: exec.pow,
+          quota: exec.quota,
+          upstream: exec.upstream,
+        };
+      }
+      allowedEmojis = nextAllowed;
+      continue;
+    }
+
+    if (exec.quotaExhausted) {
+      continue;
+    }
+
+    const succeeded = Boolean(exec.upstream?.ok === true || exec.upstream?.success === true);
+    return {
+      success: succeeded,
+      status: exec.status,
+      message:
+        exec.upstream?.message ||
+        (succeeded ? 'Reaction berhasil dikirim.' : 'Permintaan reaction ditolak oleh server.'),
+      url: target.url,
+      channel_id: target.channel_id,
+      post_id: target.post_id,
+      emojis: [chosenEmoji],
+      channel: exec.channel,
+      proxy: {
+        id: activeCred.id,
+        masked: activeCred.masked,
+        exit_ip: activeCred.host,
+      },
+      fp: exec.fp,
+      attempts,
+      pow: exec.pow,
+      quota: exec.quota,
+      upstream: exec.upstream,
+    };
+  }
+
+  return {
+    success: false,
+    status: lastResult?.exec?.status || 503,
+    message:
+      lastResult?.exec?.upstream?.message ||
+      lastResult?.exec?.error ||
+      'Gagal mengirim reaction setelah mencoba beberapa proxy aktif.',
+    url: target.url,
+    channel_id: target.channel_id,
+    post_id: target.post_id,
+    emojis: lastResult?.emojis || requestedEmojis,
+    channel: channelMeta || lastResult?.exec?.channel || null,
+    proxy: lastResult?.proxy
+      ? {
+          id: lastResult.proxy.id,
+          masked: lastResult.proxy.masked,
+          exit_ip: lastResult.proxy.host,
+        }
+      : null,
+    fp: lastResult?.exec?.fp || null,
+    attempts,
+    pow: lastResult?.exec?.pow || null,
+    quota: lastResult?.exec?.quota || null,
+    upstream: lastResult?.exec?.upstream || null,
+  };
+}
+
+async function sendBatchReactions(rawUrl, rawEmojis, count = 1) {
+  const target = parseChannelPostUrl(rawUrl);
+  const emojis = normalizeEmojis(rawEmojis);
+  const total = Math.max(1, Math.min(50, Number(count) || 1));
+  const pool = await checkActiveProxies();
+
+  if (total === 1) {
+    const single = await sendReaction(target.url, emojis, pool, 0);
+    return {
+      ...single,
+      pool: summarizePool(RAW_PROXIES.length, pool.activeProxies, pool.inactive.length),
+    };
+  }
+
+  const results = [];
+  for (let i = 0; i < total; i += 1) {
+    const res = await sendReaction(target.url, emojis, pool, i);
+    results.push(res);
+  }
+
+  const succeededCount = results.filter((r) => r.success).length;
+  return {
+    success: succeededCount > 0,
+    url: target.url,
+    channel_id: target.channel_id,
+    post_id: target.post_id,
+    emojis,
+    requested_count: total,
+    succeeded_count: succeededCount,
+    failed_count: results.length - succeededCount,
+    results,
+    pool: summarizePool(RAW_PROXIES.length, pool.activeProxies, pool.inactive.length),
+  };
+}
+
+
+// Pesan untuk user tidak boleh memuat info proxy (alamat, kredensial, status pool).
+// Jika pesan menyebut proxy/IP/error koneksi, diganti pesan umum seperti fitur lain. Admin tetap melihat pesan asli.
+const WHATSAPP_REACT_SENSITIVE_RE = /prox|undici|\b\d{1,3}(?:\.\d{1,3}){3}\b|:\*\*\*@|https?:\/\/[^\s]*@|socket|ECONN|ETIMEDOUT|EHOSTUNREACH|ENOTFOUND|UND_ERR|fetch failed|kuota (?:harian|gratis)|pool/i;
+function whatsappReactPublicMessage(msg, isAdmin, fallback) {
+  const text = String(msg || '').trim();
+  if (isAdmin) return text || fallback;
+  if (!text || WHATSAPP_REACT_SENSITIVE_RE.test(text)) return fallback;
+  return text;
+}
+function whatsappReactProxyLabel(proxy) {
+  if (!proxy) return '';
+  return [proxy.masked || proxy.id || '', proxy.exit_ip ? ('exit ' + proxy.exit_ip) : ''].filter(Boolean).join(' • ');
+}
+
+function assertWhatsAppReactDependency() { if (!WhatsAppProxyAgent || !whatsappUndiciFetch) throw new Error('Modul undici belum terpasang. Jalankan npm install undici lalu restart server.'); }
+
 // ====== KONFIGURASI CHAT GLOBAL ======
 // Pesan chat TIDAK dihapus otomatis. Batas di bawah hanya membatasi jumlah pesan terbaru yang dikirim ke browser (data di database tetap utuh).
 const CHAT_MAX_RETURN = 1000;
@@ -548,6 +1413,21 @@ async function getGlobalChatMessageFromDb(id) {
   return snapshot.exists() ? snapshot.val() : null;
 }
 function isValidChatMessageId(id) { return typeof id === 'string' && /^[A-Za-z0-9_-]{1,80}$/.test(id); }
+// Ambil daftar @username yang valid (user terdaftar, bukan pengirim, maks 10) dari teks chat.
+async function extractChatMentions(text, senderUsername) {
+  const found = [];
+  const re = /(^|[^A-Za-z0-9_.-])@([A-Za-z0-9_.-]{1,40})/g;
+  let m;
+  while ((m = re.exec(String(text || ''))) && found.length < 10) {
+    const name = m[2].replace(/[.-]+$/, '').toLowerCase();
+    if (name && name !== senderUsername && found.indexOf(name) === -1) found.push(name);
+  }
+  const valid = [];
+  for (const name of found) {
+    try { const u = await getUserFromDb(name); if (u) valid.push(name); } catch (e) {}
+  }
+  return valid;
+}
 
 // ====== VIP ACCOUNTS HELPERS ======
 async function getVipAccountsFromDb() {
@@ -840,10 +1720,10 @@ const REQUEST_LOG_RULES = [
   { path: '/api/magiclink',               method: 'POST', type: 'am', orderType: 'am',        label: 'Alight Motion • Kirim magic link', detail: (b) => b.email },
   { path: '/api/verif',                   method: 'POST', type: 'am',        label: 'Alight Motion • Verifikasi',       detail: (b) => b.email },
   { path: '/api/hd/upscale',              method: 'POST', type: 'hd', orderType: 'hd',        label: 'HD Foto' },
-  { path: '/api/hd-video',                method: 'POST', type: 'hdvideo', orderType: 'hdvideo',   label: 'HD Video' },
   { path: '/api/capcut-pro',              method: 'GET',  type: 'capcut', orderType: 'capcut',    label: 'CapCut Pro' },
   { path: '/api/instagram-likes',         method: 'POST', type: 'iglikes', orderType: 'instagram-likes',   label: 'Instagram Likes',  detail: (b) => [b.postUrl, b.quantity ? ('x' + b.quantity) : ''].filter(Boolean).join(' ') },
   { path: '/api/channel-vote',            method: 'POST', type: 'vote', orderType: 'channel-vote',      label: 'Vote Saluran',     detail: (b) => [b.url, b.count ? ('x' + b.count) : ''].filter(Boolean).join(' ') },
+  { path: '/api/whatsapp-react',          method: 'POST', type: 'whatsapp-react', orderType: 'whatsapp-react', label: 'React WhatsApp', detail: (b) => [b.url, b.emojis].filter(Boolean).join(' • ') },
   { path: '/api/netflix/generate',        method: 'POST', type: 'netflix',   label: 'Netflix Premium • Generate' },
   { path: '/api/banggus-ai/chat',         method: 'POST', type: 'ai',        label: 'Banggus AI', detail: (b) => 'model ' + String(b.model || '-').slice(0, 40) + ' • ' + String(b.message || '').length + ' karakter' + (b.image ? ' • foto' : '') + (b.file ? ' • file' : '') },
   { path: '/api/redeem',                  method: 'POST', type: 'redeem',    label: 'Tukar kode redeem' },
@@ -1429,282 +2309,6 @@ async function upscaleImage(input, meta) {
   }
 }
 
-// ====== HD VIDEO (FFMPEG) ======
-// Memakai limit request yang sama dengan fitur lain (1 proses sukses = 1 poin limit = 10 request).
-// ffmpeg diambil dari paket @ffmpeg-installer/ffmpeg; jika tidak ada, dipakai ffmpeg sistem (atau env FFMPEG_PATH).
-// FFmpeg untuk Vercel: gunakan binary dari npm package ffmpeg-static.
-// FFMPEG_PATH tetap didukung untuk server lain yang menyediakan binary FFmpeg sendiri.
-let HV_FFMPEG = process.env.FFMPEG_PATH || null;
-if (!HV_FFMPEG) {
-  try {
-    HV_FFMPEG = require('ffmpeg-static');
-  } catch (e) {
-    HV_FFMPEG = 'ffmpeg';
-  }
-}
-const HV_MAX_DIRECT_BYTES = 4 * 1024 * 1024; // Batas aman body request langsung ke Vercel
-const HV_MAX_URL_BYTES = 200 * 1024 * 1024; // Video besar gunakan URL
-const HV_MAX_CHUNKED_BYTES = 200 * 1024 * 1024; // Upload bertahap (chunk) dari perangkat user, maks 200MB
-const HV_MAX_CHUNK_BYTES = 4 * 1024 * 1024; // Ukuran 1 chunk (client mengirim 3MB, aman di bawah batas body Vercel)
-const HV_MAX_CHUNKS = 120;
-const HV_CHUNK_DIR = path.join(os.tmpdir(), 'am-hdvideo-chunks');
-if (!fs.existsSync(HV_CHUNK_DIR)) fs.mkdirSync(HV_CHUNK_DIR, { recursive: true });
-const HV_MAX_SECONDS = 60;
-const HV_MAX_PIXELS = 1920 * 1080;
-const HV_TIMEOUT_MS = (Number(process.env.HV_TIMEOUT_SECONDS) || 480) * 1000; // total waktu proses (semua percobaan), bisa diatur lewat env HV_TIMEOUT_SECONDS
-const HV_MAX_OUT_PIXELS = 2560 * 1440; // batas resolusi hasil agar video besar tidak menjadi 4K yang terlalu berat
-const HV_MAX_FPS = 30; // video 60fps diturunkan ke 30fps saat proses agar lebih cepat
-const HV_FFMPEG_BUFFER = 32 * 1024 * 1024;
-const HV_RESULT_TTL_MS = 15 * 60 * 1000;
-const HV_MAX_CONCURRENT = 1;
-const HV_DIR = path.join(os.tmpdir(), 'am-hdvideo');
-if (!fs.existsSync(HV_DIR)) fs.mkdirSync(HV_DIR, { recursive: true });
-const hdVideoResults = new Map();
-let hdVideoBusy = 0;
-function hdVideoEven(n) { n = Math.round(n); return Math.max(2, n - (n % 2)); }
-// Rencana proses menyesuaikan beban video: video besar/berat memakai filter lebih ringan & preset lebih cepat
-function hdVideoPlan(meta) {
-  const w = meta.width, h = meta.height;
-  let f = Math.min(2, Math.sqrt(HV_MAX_OUT_PIXELS / (w * h)));
-  if (f < 1.1) f = 1;
-  const ow = hdVideoEven(w * f), oh = hdVideoEven(h * f);
-  const limitFps = !!(meta.fps && meta.fps > HV_MAX_FPS + 0.5);
-  const outFps = limitFps ? HV_MAX_FPS : (meta.fps || 30);
-  const load = ow * oh * Math.max(1, meta.duration || 1) * outFps;
-  const pre = (limitFps ? ['fps=' + HV_MAX_FPS] : []);
-  const mk = (parts) => { const a = parts.filter(Boolean); return a.length ? a.join(',') : 'null'; };
-  const scaleLanczos = f > 1 ? 'scale=' + ow + ':' + oh + ':flags=lanczos' : '';
-  const scaleBicubic = f > 1 ? 'scale=' + ow + ':' + oh + ':flags=bicubic' : '';
-  const tiers = [
-    { vf: mk([...pre, scaleLanczos, 'hqdn3d=1:0.8:6:6', 'unsharp=5:5:0.8:5:5:0.4', 'eq=contrast=1.06:saturation=1.10:brightness=0.02']), preset: 'veryfast', crf: 20 },
-    { vf: mk([...pre, scaleLanczos, 'unsharp=5:5:0.8:5:5:0.4']), preset: 'veryfast', crf: 21 },
-    { vf: mk([...pre, scaleBicubic]), preset: 'ultrafast', crf: 23 }
-  ];
-  const start = load > 5e9 ? 2 : (load > 2.5e9 ? 1 : 0);
-  return { attempts: tiers.slice(start), outW: ow, outH: oh, factor: f };
-}
-function hdVideoUnlink(p) { try { if (p && fs.existsSync(p)) fs.unlinkSync(p); } catch (e) {} }
-setInterval(() => {
-  const now = Date.now();
-  for (const [k, v] of hdVideoResults) if (v.exp < now) { hdVideoUnlink(v.path); hdVideoResults.delete(k); }
-  try {
-    for (const f of fs.readdirSync(HV_DIR)) {
-      const fp = path.join(HV_DIR, f);
-      try { if (now - fs.statSync(fp).mtimeMs > 30 * 60 * 1000) fs.unlinkSync(fp); } catch (e) {}
-    }
-  } catch (e) {}
-}, 60 * 1000).unref();
-
-// ====== HD VIDEO: UPLOAD BERTAHAP (CHUNK) ======
-function hvChunkSessionDir(username, uploadId) {
-  const owner = crypto.createHash('sha1').update(String(username)).digest('hex').slice(0, 8);
-  return path.join(HV_CHUNK_DIR, owner + '_' + uploadId);
-}
-function hvChunkName(i) { return 'chunk_' + String(i).padStart(6, '0'); }
-function hvChunkMissing(dir, total) {
-  const missing = [];
-  for (let i = 0; i < total; i++) { if (!fs.existsSync(path.join(dir, hvChunkName(i)))) missing.push(i); }
-  return missing;
-}
-function hvChunkCleanup(dir) { try { if (dir && fs.existsSync(dir)) fs.rmSync(dir, { recursive: true, force: true }); } catch (e) {} }
-function hvAssembleChunks(dir, total, outPath, maxBytes) {
-  const fd = fs.openSync(outPath, 'w');
-  let size = 0;
-  try {
-    for (let i = 0; i < total; i++) {
-      const buf = fs.readFileSync(path.join(dir, hvChunkName(i)));
-      size += buf.length;
-      if (size > maxBytes) throw safeErr('Ukuran video terlalu besar (maks ' + Math.round(maxBytes / 1048576) + 'MB).');
-      fs.writeSync(fd, buf, 0, buf.length);
-    }
-  } finally { try { fs.closeSync(fd); } catch (e) {} }
-  return size;
-}
-setInterval(() => {
-  const now = Date.now();
-  try {
-    for (const f of fs.readdirSync(HV_CHUNK_DIR)) {
-      const fp = path.join(HV_CHUNK_DIR, f);
-      try { if (now - fs.statSync(fp).mtimeMs > 30 * 60 * 1000) fs.rmSync(fp, { recursive: true, force: true }); } catch (e) {}
-    }
-  } catch (e) {}
-}, 5 * 60 * 1000).unref();
-
-function saveRequestToFile(req, filePath, maxBytes) {
-  return new Promise((resolve, reject) => {
-    const out = fs.createWriteStream(filePath);
-    let size = 0, failed = false;
-    const fail = (err) => { if (failed) return; failed = true; out.destroy(); reject(err); };
-    req.on('data', (c) => {
-      if (failed) return;
-      size += c.length;
-      if (size > maxBytes) return fail(safeErr('Ukuran video terlalu besar (maks ' + Math.round(maxBytes / 1048576) + 'MB).'));
-      out.write(c);
-    });
-    req.on('end', () => { if (!failed) out.end(() => resolve(size)); });
-    req.on('error', (e) => fail(e));
-    out.on('error', (e) => fail(e));
-  });
-}
-
-function isUnsafeRemoteVideoHost(hostname) {
-  const h = String(hostname || '').toLowerCase().replace(/^\[|\]$/g, '');
-  if (!h || h === 'localhost' || h.endsWith('.localhost') || h === '127.0.0.1' || h === '::1' || h === '0.0.0.0') return true;
-  const m = h.match(/^(\d+)\.(\d+)\.(\d+)\.(\d+)$/);
-  if (m) {
-    const a = Number(m[1]), b = Number(m[2]);
-    if (a === 10 || a === 127 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168)) return true;
-  }
-  return false;
-}
-
-function downloadRemoteVideoToFile(urlStr, filePath, maxBytes, redirectsLeft = 4) {
-  return new Promise((resolve, reject) => {
-    let u;
-    try { u = new URL(String(urlStr || '')); } catch (e) { return reject(safeErr('URL video tidak valid.')); }
-    if (!['http:', 'https:'].includes(u.protocol)) return reject(safeErr('URL video harus menggunakan http:// atau https://.'));
-    if (isUnsafeRemoteVideoHost(u.hostname)) return reject(safeErr('URL video tidak diizinkan.'));
-    const lib = u.protocol === 'http:' ? http : https;
-    const req = lib.get(u, {
-      headers: { 'User-Agent': 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 Chrome/138 Safari/537.36', 'Accept': 'video/*,*/*;q=0.8' },
-      timeout: 30000
-    }, (resp) => {
-      if ([301,302,303,307,308].includes(resp.statusCode) && resp.headers.location && redirectsLeft > 0) {
-        resp.resume();
-        const next = new URL(resp.headers.location, u.toString()).toString();
-        return resolve(downloadRemoteVideoToFile(next, filePath, maxBytes, redirectsLeft - 1));
-      }
-      if (resp.statusCode < 200 || resp.statusCode >= 300) {
-        resp.resume();
-        return reject(safeErr('Gagal mengambil video dari URL (HTTP ' + resp.statusCode + ').'));
-      }
-      const declared = Number(resp.headers['content-length'] || 0);
-      if (declared > maxBytes) {
-        resp.resume();
-        return reject(safeErr('Video dari URL terlalu besar (maks ' + Math.round(maxBytes / 1048576) + 'MB).'));
-      }
-      const out = fs.createWriteStream(filePath);
-      let total = 0, settled = false;
-      const fail = (err) => {
-        if (settled) return;
-        settled = true;
-        try { out.destroy(); } catch (e) {}
-        hdVideoUnlink(filePath);
-        reject(err);
-      };
-      resp.on('data', (chunk) => {
-        if (settled) return;
-        total += chunk.length;
-        if (total > maxBytes) {
-          resp.destroy();
-          return fail(safeErr('Video dari URL terlalu besar (maks ' + Math.round(maxBytes / 1048576) + 'MB).'));
-        }
-        out.write(chunk);
-      });
-      resp.on('end', () => {
-        if (settled) return;
-        out.end(() => { settled = true; resolve(total); });
-      });
-      resp.on('error', fail);
-      out.on('error', fail);
-    });
-    req.setTimeout(30000, () => req.destroy(new Error('Timeout mengambil video dari URL.')));
-    req.on('error', reject);
-  });
-}
-
-// Pilih ffmpeg yang benar-benar bisa dijalankan (ffmpeg-static bisa gagal di Termux/ARM/izin eksekusi)
-let HV_FFMPEG_CHECKED = false;
-async function hvEnsureFfmpeg() {
-  if (HV_FFMPEG_CHECKED) return;
-  const cands = [];
-  if (process.env.FFMPEG_PATH) cands.push(process.env.FFMPEG_PATH);
-  if (HV_FFMPEG) cands.push(HV_FFMPEG);
-  try { const p = require('ffmpeg-static'); if (p) cands.push(p); } catch (e) {}
-  cands.push('ffmpeg', '/usr/bin/ffmpeg', '/usr/local/bin/ffmpeg', '/data/data/com.termux/files/usr/bin/ffmpeg');
-  for (const c of Array.from(new Set(cands))) {
-    try {
-      await execFileAsync(c, ['-version'], { timeout: 10000, maxBuffer: 1024 * 1024 });
-      HV_FFMPEG = c; HV_FFMPEG_CHECKED = true;
-      console.log('[HD VIDEO] ffmpeg dipakai:', c);
-      return;
-    } catch (e) {
-      console.error('[HD VIDEO] ffmpeg tidak bisa dijalankan:', c, '->', e && (e.code || e.message));
-    }
-  }
-  throw safeErr('Layanan HD Video belum siap di server (ffmpeg tidak bisa dijalankan).');
-}
-
-async function hdVideoProbe(filePath) {
-  await hvEnsureFfmpeg();
-  let size = 0; try { size = fs.statSync(filePath).size; } catch (e) {}
-  let stderr = '';
-  try {
-    await execFileAsync(HV_FFMPEG, ['-hide_banner', '-i', filePath], { timeout: 30000, maxBuffer: HV_FFMPEG_BUFFER });
-  } catch (error) {
-    stderr = String((error && error.stderr) || '');
-    // Gagal menjalankan ffmpeg itu sendiri (bukan sekadar "tanpa output" yang normal)
-    if (!stderr && error && (error.code === 'ENOENT' || error.code === 'EACCES' || error.code === 'ENOEXEC' || error.killed)) {
-      console.error('[HD VIDEO] ffmpeg gagal dijalankan:', HV_FFMPEG, error.code || error.message);
-      HV_FFMPEG_CHECKED = false;
-      throw safeErr(error.killed ? 'Membaca video terlalu lama. Coba video yang lebih kecil.' : 'Layanan HD Video belum siap di server.');
-    }
-  }
-  const durMatch = stderr.match(/Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)/);
-  // Ambil baris stream video, buang tag hex (mis. "avc1 / 0x31637661") lalu cari WxH
-  const vLine = (stderr.split('\n').find(l => /Stream #.*Video:/.test(l) && !/attached pic/i.test(l)) || stderr.split('\n').find(l => /Stream #.*Video:/.test(l)) || '');
-  const vClean = vLine.replace(/(?<![0-9A-Za-z])0x[0-9a-fA-F]+/g, '').replace(/\[[^\]]*\]/g, ' ');
-  const resMatch = vClean.match(/[\s,](\d{2,5})x(\d{2,5})(?=[\s,]|$)/);
-  const fpsMatch = vLine.match(/,\s*(\d+(?:\.\d+)?)\s*fps/);
-  const meta = {
-    fps: fpsMatch ? Number(fpsMatch[1]) : null,
-    width: resMatch ? Number(resMatch[1]) : null,
-    height: resMatch ? Number(resMatch[2]) : null,
-    duration: durMatch ? Number(durMatch[1]) * 3600 + Number(durMatch[2]) * 60 + Number(durMatch[3]) : 0,
-    audio: /Stream.*Audio:/i.test(stderr)
-  };
-  if (!meta.width || !meta.height) {
-    console.error('[HD VIDEO] Probe gagal membaca video. ukuran=' + size + ' byte | stderr=' + stderr.replace(/\s+/g, ' ').slice(-600));
-    if (size === 0) meta.hint = 'Video gagal terkirim (file kosong). Coba upload ulang.';
-    else if (/moov atom not found/i.test(stderr)) meta.hint = 'Video tidak lengkap/rusak (upload terpotong). Coba upload ulang atau pakai video lain.';
-    else if (/Invalid data found|could not find codec|Unsupported|does not contain any stream/i.test(stderr) || !/Stream #.*Video:/.test(stderr)) meta.hint = 'Format video tidak didukung atau file rusak. Coba konversi ke MP4 (H.264).';
-  }
-  return meta;
-}
-
-async function hdVideoEnhance(inputPath, outPath, meta) {
-  const plan = hdVideoPlan(meta);
-  const deadline = Date.now() + HV_TIMEOUT_MS;
-  let lastErr = null, timedOut = false;
-  for (let i = 0; i < plan.attempts.length; i++) {
-    const a = plan.attempts[i];
-    const isLast = i === plan.attempts.length - 1;
-    const remaining = deadline - Date.now();
-    if (remaining < 15000) break;
-    // Percobaan pertama tidak boleh menghabiskan seluruh waktu: sisakan waktu untuk percobaan yang lebih ringan
-    const timeout = isLast ? remaining : Math.max(15000, Math.floor(remaining * 0.6));
-    try {
-      await execFileAsync(HV_FFMPEG, [
-        '-y', '-hide_banner', '-nostdin', '-loglevel', 'error',
-        '-i', inputPath, '-vf', a.vf,
-        '-c:v', 'libx264', '-preset', a.preset, '-crf', String(a.crf), '-pix_fmt', 'yuv420p', '-threads', '0',
-        ...(meta.audio ? ['-c:a', 'aac', '-b:a', '128k'] : ['-an']),
-        '-movflags', '+faststart', outPath
-      ], { timeout, maxBuffer: HV_FFMPEG_BUFFER });
-      if (!fs.existsSync(outPath) || fs.statSync(outPath).size < 1024) throw new Error('Output video kosong/tidak valid.');
-      return;
-    } catch (error) {
-      lastErr = error;
-      if (error && (error.killed || error.signal === 'SIGTERM')) timedOut = true;
-      console.error('[HD VIDEO] Percobaan ' + (i + 1) + '/' + plan.attempts.length + ' gagal:', String((error && (error.stderr || error.message)) || '').slice(0, 300));
-      hdVideoUnlink(outPath);
-    }
-  }
-  const finalErr = lastErr || new Error('Semua filter enhance gagal.');
-  if (timedOut) finalErr.hvTimeout = true;
-  throw finalErr;
-}
-
 // ====== GENERATE ORDER ID ======
 function generateOrderId(prefix = 'ORD') {
   const now = new Date();
@@ -1875,14 +2479,14 @@ const FEATURE_ROUTES = [
     api: ['/api/verif', '/api/magiclink', '/api/status', '/api/video', '/api/redeem', '/api/redeems/active', '/api/redeems/claimed'] },
   { id: 'hdfoto', name: 'HD Foto', path: '/hd-foto', aliases: ['/hdfoto', '/hd'],
     api: ['/api/hd/check-quota', '/api/hd/upscale'] },
-  { id: 'hdvideo', name: 'HD Video', path: '/hd-video', aliases: ['/hdvideo', '/hdvid'],
-    api: ['/api/hd-video', '/api/hd-video/result/:token'] },
   { id: 'capcutpro', name: 'CapCut Pro', path: '/capcut-pro', aliases: ['/capcut', '/capcutpro'],
     api: ['/api/capcut-pro'] },
   { id: 'instagramLikes', name: 'Instagram Likes', path: '/instagram-likes', aliases: ['/ig-likes', '/instagramlikes'],
     api: ['/api/instagram-likes'] },
   { id: 'channelVote', name: 'Vote Saluran', path: '/vote-saluran', aliases: ['/vote-channel', '/votesaluran'],
     api: ['/api/channel-vote'] },
+  { id: 'whatsappReact', name: 'React WhatsApp', path: '/react-whatsapp', aliases: ['/whatsapp-react', '/react-wa'],
+    api: ['/api/whatsapp-react', '/api/whatsapp-channel-check', '/api/whatsapp-proxy-check'] },
   { id: 'netflixPremium', name: 'Netflix Premium', path: '/netflix-premium', aliases: ['/netflix', '/netflix-token'],
     api: ['/api/netflix/generate', '/api/netflix/history'] },
   { id: 'orders', name: 'Orderan Saya', path: '/orderan', aliases: ['/orders', '/order'],
@@ -2742,6 +3346,24 @@ const htmlTemplate = `<!DOCTYPE html>
   .chat-action-menu { position:fixed; z-index:10000; min-width:150px; background:var(--bg-1); border:1px solid var(--line-2); border-radius:12px; padding:6px; box-shadow:0 15px 45px rgba(0,0,0,.45); }
   .chat-action-menu button { width:100%; border:0; background:transparent; color:var(--text-0); text-align:left; padding:9px 10px; border-radius:8px; font-family:inherit; font-size:12px; cursor:pointer; }
   .chat-action-menu button:hover { background:var(--bg-2); }
+  .chat-msg { transition:transform .15s ease; }
+  .chat-reply-quote { display:block; margin:2px 0 6px; padding:6px 9px; border-left:3px solid var(--accent); background:rgba(0,0,0,.12); border-radius:7px; cursor:pointer; font-size:11.5px; min-width:0; }
+  .chat-msg-me .chat-reply-quote { border-left-color:rgba(255,255,255,.85); background:rgba(0,0,0,.18); }
+  .chat-reply-name { font-weight:800; font-size:10.5px; color:var(--accent); margin-bottom:1px; }
+  .chat-msg-me .chat-reply-name { color:#fff; }
+  .chat-reply-text { opacity:.85; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .chat-mention { font-weight:700; color:var(--accent); cursor:pointer; }
+  .chat-msg-me .chat-mention { color:#fff; text-decoration:underline; }
+  .chat-mention-me { background:var(--warn-soft); color:var(--warn); border-radius:4px; padding:0 3px; }
+  .chat-msg-mentioned { box-shadow:0 0 0 1.5px var(--warn); }
+  .chat-msg-flash { animation:chatFlash 1.2s ease; }
+  @keyframes chatFlash { 0%,100% { box-shadow:none; } 30% { box-shadow:0 0 0 3px var(--accent); } }
+  .chat-reply-bar { display:flex; align-items:center; gap:8px; padding:8px 12px; border-top:1px solid var(--line-2); background:var(--bg-1); }
+  .chat-reply-bar .chat-reply-quote { flex:1; margin:0; }
+  .chat-reply-close { border:0; background:transparent; color:var(--text-2); font-size:18px; line-height:1; cursor:pointer; width:28px; height:28px; flex-shrink:0; }
+  .chat-mention-box { display:flex; flex-direction:column; max-height:190px; overflow-y:auto; border-top:1px solid var(--line-2); background:var(--bg-1); }
+  .chat-mention-box button { border:0; background:transparent; color:var(--text-0); text-align:left; padding:9px 14px; font-family:inherit; font-size:12.5px; cursor:pointer; }
+  .chat-mention-box button:hover, .chat-mention-box button.active { background:var(--bg-2); }
   .profile-avatar-wrap { display:flex; align-items:center; gap:12px; padding:12px; background:var(--bg-2); border:1px solid var(--line-2); border-radius:12px; }
   .profile-avatar { width:64px; height:64px; border-radius:50%; object-fit:cover; background:var(--bg-0); border:2px solid var(--accent); display:flex; align-items:center; justify-content:center; font-size:23px; font-weight:900; overflow:hidden; flex:0 0 64px; }
   .profile-avatar img { width:100%; height:100%; object-fit:cover; display:block; }
@@ -3034,10 +3656,10 @@ const htmlTemplate = `<!DOCTYPE html>
     <div class="nav-section-label">Fitur</div>
     <button onclick="switchView('generator')" data-nav="generator" class="nav-link active"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>Alight Motion</button>
     <button onclick="switchView('hdfoto')" data-nav="hdfoto" class="nav-link hd-nav"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>HD Foto<span class="badge badge-ok" style="margin-left:auto; font-size:9px; padding:1px 6px;">NEW</span></button>
-    <button onclick="switchView('hdvideo')" data-nav="hdvideo" class="nav-link hd-nav"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="5" width="15" height="14" rx="2"/><polygon points="22 8 17 12 22 16 22 8"/></svg>HD Video<span class="badge badge-ok" style="margin-left:auto; font-size:9px; padding:1px 6px;">NEW</span></button>
     <button onclick="switchView('capcutpro')" data-nav="capcutpro" class="nav-link"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M8 5l4 14M12 5l4 14"/></svg>CapCut Pro<span id="capcut-nav-badge" class="badge badge-ok" style="margin-left:auto; font-size:9px; padding:1px 6px;">PRO</span></button>
     <button onclick="switchView('instagramLikes')" data-nav="instagramLikes" class="nav-link"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="5"/><circle cx="12" cy="12" r="4"/><circle cx="17.5" cy="6.5" r="1"/></svg>Instagram Likes<span class="badge badge-info" style="margin-left:auto;font-size:9px;padding:1px 6px;">NEW</span></button>
     <button onclick="switchView('channelVote')" data-nav="channelVote" class="nav-link"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="6" y1="20" x2="6" y2="12"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="18" y1="20" x2="18" y2="16"/><line x1="2" y1="20" x2="22" y2="20"/></svg>Vote Saluran<span class="badge badge-info" style="margin-left:auto;font-size:9px;padding:1px 6px;">NEW</span></button>
+    <button onclick="switchView('whatsappReact')" data-nav="whatsappReact" class="nav-link"><span style="font-size:16px;">💬</span> React WhatsApp<span class="badge badge-info" style="margin-left:auto;font-size:9px;padding:1px 6px;">NEW</span></button>
     <button onclick="switchView('netflixPremium')" data-nav="netflixPremium" class="nav-link"><span style="font-weight:900;color:#ff6670;font-size:17px;letter-spacing:-2px;margin-right:2px;">N</span>Netflix Premium<span class="badge badge-info" style="margin-left:auto;font-size:9px;padding:1px 6px;">NEW</span></button>
     <button onclick="BanggusAI.open()" data-nav="banggusai" class="nav-link"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v3m0 12v3M3 12h3m12 0h3"/><path d="M7.5 7.5l2 2m5 5 2 2m0-9-2 2m-5 5-2 2"/><circle cx="12" cy="12" r="4"/></svg>AI Banggus<span class="badge badge-info" style="margin-left:auto;font-size:9px;padding:1px 6px;">AI</span></button>
     <button onclick="switchView('orders')" data-nav="orders" class="nav-link orders-nav"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1"/></svg>Orderan Saya</button>
@@ -3256,60 +3878,6 @@ const htmlTemplate = `<!DOCTYPE html>
       </div>
     </div>
 
-    <div id="section-hdvideo" class="hide" style="display:flex; flex-direction:column; gap:10px;">
-      <div class="card" style="padding:11px 13px; display:flex; align-items:center; justify-content:space-between; border-color:rgba(34,211,238,0.3);">
-        <div style="display:flex; align-items:center; gap:10px;">
-          <div><div style="font-weight:700; font-size:13px;">HD Video Enhancer</div><div style="font-size:10.5px; color:#67e8f9;">Perbesar 2x &amp; perjelas video</div></div>
-        </div>
-        <span id="hv-access-badge" class="badge badge-ok"><span class="online-dot"></span>Ready</span>
-      </div>
-      <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
-        <div class="stat" style="border-color:rgba(34,211,238,0.3);"><div><div class="stat-label">Limit Request</div><div id="hv-quota-display" class="stat-value">0</div></div></div>
-        <div class="stat" style="border-color:rgba(34,211,238,0.3);"><div><div class="stat-label">Biaya</div><div class="stat-value">10 request</div></div></div>
-      </div>
-      <div style="padding:10px 12px; background:var(--info-soft); border:1px solid rgba(96,165,250,0.25); border-radius:10px; font-size:11px; color:var(--info);">
-        <strong>Limit Request</strong> sama dengan semua fitur. Setiap HD Video sukses = -10 request, otomatis dikembalikan jika gagal. Video lebih dari 4MB diunggah otomatis secara bertahap (maks 200MB), tanpa error batas request. Bisa juga memakai URL video. Durasi 60 detik, resolusi 1080p. Video berat diproses otomatis dengan mode lebih ringan (hasil maks 2560x1440, 60fps menjadi 30fps) agar tidak gagal.
-      </div>
-      <div class="card" style="border-color:rgba(34,211,238,0.3); display:flex; flex-direction:column; gap:12px;">
-        <div class="section-head" style="color:#67e8f9;">Upload Video</div>
-        <label id="hv-dropzone" for="hv-file-input" style="display:flex; flex-direction:column; align-items:center; justify-content:center; gap:8px; padding:16px 12px; border:2px dashed rgba(34,211,238,0.4); border-radius:12px; background:var(--bg-0); cursor:pointer; text-align:center;">
-          <div id="hv-empty" style="display:flex; flex-direction:column; align-items:center; gap:6px;">
-            <div style="font-weight:700; font-size:12.5px;">Tap untuk pilih video</div>
-            <div style="font-size:10.5px; color:var(--text-2);">MP4, MOV, WEBM • Maks 200MB • 60 detik</div>
-          </div>
-          <div id="hv-preview-wrap" class="hide" style="width:100%;">
-            <video id="hv-preview" controls playsinline muted preload="metadata" style="max-width:100%; max-height:240px; border-radius:8px; display:block; margin:0 auto;" onclick="event.preventDefault()"></video>
-            <div id="hv-file-info" class="mono" style="font-size:10.5px; color:var(--text-1); margin-top:8px; word-break:break-all;"></div>
-          </div>
-        </label>
-        <input type="file" id="hv-file-input" accept="video/*" onchange="handleHvFileSelect(event)" style="display:none;">
-        <div style="display:flex; gap:8px; align-items:center;"><div style="height:1px; background:var(--line); flex:1;"></div><span style="font-size:10px; color:var(--text-2);">ATAU URL VIDEO</span><div style="height:1px; background:var(--line); flex:1;"></div></div>
-        <input type="url" id="hv-url-input" class="inp" placeholder="https://contoh.com/video.mp4" oninput="handleHvUrlInput()">
-        <div style="font-size:10px; color:var(--text-2);">Atau gunakan URL publik yang bisa diakses server.</div>
-        <div style="display:flex; gap:8px;">
-          <button id="btn-generate-hv" onclick="handleGenerateHv()" class="btn btn-hd" style="flex:1;" disabled><span id="hv-btn-text">Generate HD Video</span></button>
-          <button onclick="clearHvVideo()" class="btn btn-ghost">Reset</button>
-        </div>
-      </div>
-      <div id="hv-loading" class="hide card" style="border-color:rgba(34,211,238,0.3);">
-        <div style="font-weight:700; font-size:12px;" id="hv-status-text">Memproses...</div>
-        <div class="prog" style="margin-top:8px;"><div id="hv-progress-fill" class="prog-fill" style="background:#06b6d4;"></div></div>
-        <p class="mono" style="font-size:10px; color:var(--text-2); margin-top:8px; text-align:center;">Proses video bisa memakan beberapa menit. Jangan tutup halaman.</p>
-      </div>
-      <div id="hv-result-container" class="hide card" style="border-color:rgba(34,211,238,0.3); display:flex; flex-direction:column; gap:10px;">
-        <div style="display:flex; justify-content:space-between; align-items:center;">
-          <div class="section-head" style="margin:0; color:#67e8f9;">Hasil HD Video</div>
-          <span id="hv-dims-info" class="mono" style="font-size:9.5px; color:var(--text-2);"></span>
-        </div>
-        <video id="hv-result-video" controls playsinline preload="metadata" style="width:100%; border-radius:10px; background:black;"></video>
-        <div style="font-size:10px; color:var(--text-2); text-align:center;" id="hv-result-note"></div>
-        <div style="display:flex; gap:8px;">
-          <button onclick="downloadHvResult()" class="btn btn-hd" style="flex:1;">Download HD</button>
-          <button onclick="clearHvVideo()" class="btn btn-ghost">Video Baru</button>
-        </div>
-      </div>
-    </div>
-
     <div id="section-vipshop" class="hide card" style="display:flex; flex-direction:column; gap:14px;">
       <div style="display:flex; align-items:center; justify-content:space-between; padding-bottom:10px; border-bottom:1px solid var(--line);">
         <div class="section-head" style="margin:0; color:var(--warn);"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M2 4l3 12h14l3-12-6 7-4-7-4 7-6-7zm3 16h14"/></svg>Beli VIP</div>
@@ -3417,8 +3985,10 @@ const htmlTemplate = `<!DOCTYPE html>
       </div>
       <div class="chat-wrap">
         <div id="chat-messages" class="chat-stream"><p style="font-size:11px; color:var(--text-2); text-align:center; padding:12px; font-style:italic;">Memuat...</p></div>
+        <div id="chat-mention-box" class="chat-mention-box hide"></div>
+        <div id="chat-reply-bar" class="chat-reply-bar hide"></div>
         <div class="chat-input-bar">
-          <input type="text" id="chat-input" placeholder="Tulis pesan..." maxlength="500" class="inp" autocomplete="off" onkeydown="if(event.key==='Enter')sendChatMessage()">
+          <input type="text" id="chat-input" placeholder="Tulis pesan... (ketik @ untuk tag)" maxlength="500" class="inp" autocomplete="off" oninput="handleChatMentionInput()" onkeydown="if(event.key==='Enter'){ if(pickFirstChatMention()){ event.preventDefault(); return; } sendChatMessage(); } else if(event.key==='Escape'){ hideChatMentionBox(); }">
           <button onclick="sendChatMessage()"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg></button>
         </div>
       </div>
@@ -3562,6 +4132,29 @@ const htmlTemplate = `<!DOCTYPE html>
       </div>
     </div>
 
+    <div id="section-whatsappReact" class="hide" style="display:flex;flex-direction:column;gap:10px;">
+      <div class="card" style="padding:14px;border-color:rgba(34,197,94,.35);">
+        <div class="section-head" style="margin:0;">React WhatsApp</div>
+        <div style="margin-top:12px;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--bg-0);font-size:11px;color:var(--text-1);">
+          <b>Limit Request</b> sama dengan semua fitur. Setiap React WhatsApp memakai <b>10 request</b>, otomatis dikembalikan jika gagal. Pemeriksaan saluran tidak mengirim reaction dan tidak memakai limit.
+        </div>
+        <div style="display:flex;flex-direction:column;gap:8px;margin-top:12px;">
+          <div><label class="field-label">URL Postingan Saluran WhatsApp *</label><input type="url" id="wr-url" class="inp" placeholder="https://whatsapp.com/channel/ID/POST" autocomplete="url"></div>
+          <div><label class="field-label">Emoji Reaction</label><input type="text" id="wr-emojis" class="inp" value="❤️ 👍" placeholder="❤️ 👍 🔥"><div style="font-size:9.5px;color:var(--text-2);margin-top:3px;">Pisahkan beberapa emoji dengan spasi atau koma.</div></div>
+          <button id="btn-wr-channel" onclick="handleWhatsAppChannelCheck()" class="btn btn-ghost" style="width:100%;">Cek Saluran</button>
+          <button id="btn-wr-send" onclick="handleWhatsAppReact()" class="btn" style="width:100%;background:linear-gradient(135deg,#16a34a,#059669);color:white;">Kirim React</button>
+        </div>
+        <div id="wr-loading" class="hide" style="font-size:11px;color:var(--text-2);text-align:center;padding:10px;">Memproses...</div>
+        <div id="wr-result" class="hide" style="margin-top:10px;"></div>
+      </div>
+      <div id="wr-admin-proxy-card" class="card hide" style="padding:14px;border-color:rgba(245,158,11,.4);">
+        <div class="section-head" style="margin:0;color:var(--warn);">Pemeriksaan Proxy (Admin)</div>
+        <div style="font-size:10.5px;color:var(--text-2);margin:5px 0 10px;">Menu ini hanya tersedia untuk admin.</div>
+        <button id="btn-wr-proxy" onclick="handleWhatsAppProxyCheck()" class="btn btn-ghost" style="width:100%;">Cek Proxy Aktif</button>
+        <div id="wr-proxy-result" class="hide" style="margin-top:10px;"></div>
+      </div>
+    </div>
+
     <div id="section-netflixPremium" class="hide" style="display:flex;flex-direction:column;gap:10px;">
       <div class="card" style="padding:14px;border-color:rgba(229,9,20,.4);background:linear-gradient(160deg,rgba(229,9,20,.08),var(--bg-1) 42%);">
         <div style="display:flex;align-items:center;gap:10px;"><div style="font-size:30px;font-weight:900;color:#ff6670;letter-spacing:-4px;">N</div><div><div class="section-head" style="margin:0;">Netflix Premium</div><div id="netflix-access-text" style="font-size:10.5px;color:var(--text-2);margin-top:3px;">Memuat akses...</div></div></div>
@@ -3661,7 +4254,7 @@ const htmlTemplate = `<!DOCTYPE html>
           <button onclick="setAdminOrderFilter('all')" data-afilter="all" class="admin-order-filter btn btn-xs" style="background:var(--info); color:#07202f;">Semua</button>
           <button onclick="setAdminOrderFilter('am')" data-afilter="am" class="admin-order-filter btn btn-ghost btn-xs">AM</button>
           <button onclick="setAdminOrderFilter('hd')" data-afilter="hd" class="admin-order-filter btn btn-ghost btn-xs">HD Foto</button>
-          <button onclick="setAdminOrderFilter('hdvideo')" data-afilter="hdvideo" class="admin-order-filter btn btn-ghost btn-xs">HD Video</button>
+          <button onclick="setAdminOrderFilter('whatsapp-react')" data-afilter="whatsapp-react" class="admin-order-filter btn btn-ghost btn-xs">React WA</button>
           <button onclick="setAdminOrderFilter('netflix')" data-afilter="netflix" class="admin-order-filter btn btn-ghost btn-xs">Netflix</button>
           <button onclick="setAdminOrderFilter('ai')" data-afilter="ai" class="admin-order-filter btn btn-ghost btn-xs">AI</button>
           <button onclick="setAdminOrderFilter('other')" data-afilter="other" class="admin-order-filter btn btn-ghost btn-xs">Lainnya</button>
@@ -3835,6 +4428,9 @@ let chatRefreshInterval = null;
 let unreadChatCount = 0;
 let lastChatMessageId = null;
 let openReactPickerId = null;
+let chatReplyTo = null;
+let chatMentionNotifyTs = 0;
+let chatSwipeBound = false;
 let chatLongPressTimer = null;
 let profileAvatarData = '';
 const CHAT_REACT_MAP = { like:'👍', love:'❤️', haha:'😂', wow:'😮', sad:'😢', fire:'🔥' };
@@ -4186,14 +4782,14 @@ function switchView(viewName) {
   document.body.classList.toggle('chat-wide', viewName === 'chat');
   document.querySelectorAll('[data-nav]').forEach(el => { el.classList.toggle('active', el.dataset.nav === viewName); });
   { const dr = document.getElementById('nav-drawer'); if (dr && dr.classList.contains('open')) toggleMenu(); }
-  ['terminal-view','section-profile','section-announcement','section-chat','section-admin','section-request','section-vipshop','section-hdfoto','section-hdvideo','section-orders','section-contact','section-analytics','section-capcutpro','section-instagramLikes','section-channelVote','section-netflixPremium'].forEach(id => { const el = document.getElementById(id); if (el) el.classList.add('hide'); });
+  ['terminal-view','section-profile','section-announcement','section-chat','section-admin','section-request','section-vipshop','section-hdfoto','section-orders','section-contact','section-analytics','section-capcutpro','section-instagramLikes','section-channelVote','section-whatsappReact','section-netflixPremium'].forEach(id => { const el = document.getElementById(id); if (el) el.classList.add('hide'); });
   if (viewName === 'generator') document.getElementById('terminal-view').classList.remove('hide');
   else if (viewName === 'orders') { document.getElementById('section-orders').classList.remove('hide'); loadMyOrders(); }
   else if (viewName === 'hdfoto') { document.getElementById('section-hdfoto').classList.remove('hide'); updateHdQuotaDisplay(); }
-  else if (viewName === 'hdvideo') { document.getElementById('section-hdvideo').classList.remove('hide'); updateHvQuotaDisplay(); loadHvAccess(); }
   else if (viewName === 'capcutpro') { document.getElementById('section-capcutpro').classList.remove('hide'); loadCapcutAccess(); }
   else if (viewName === 'instagramLikes') { document.getElementById('section-instagramLikes').classList.remove('hide'); loadInstagramLikesAccess(); }
   else if (viewName === 'channelVote') { document.getElementById('section-channelVote').classList.remove('hide'); loadChannelVoteAccess(); }
+  else if (viewName === 'whatsappReact') { document.getElementById('section-whatsappReact').classList.remove('hide'); loadWhatsAppReactAccess(); }
   else if (viewName === 'netflixPremium') { document.getElementById('section-netflixPremium').classList.remove('hide'); loadNetflixAccess(); loadNetflixHistory(); }
   else if (viewName === 'vipshop') {
     document.getElementById('section-vipshop').classList.remove('hide');
@@ -4363,6 +4959,79 @@ async function handleChannelVote() {
   } finally { loading.classList.add('hide'); btn.disabled = false; loadChannelVoteAccess(); }
 }
 
+// ====== REACT WHATSAPP ======
+async function loadWhatsAppReactAccess() {
+  const btn = document.getElementById('btn-wr-send');
+  const proxyCard = document.getElementById('wr-admin-proxy-card');
+  if (proxyCard) proxyCard.classList.toggle('hide', !isAdminUser);
+  if (!btn || !loggedInUsername) return;
+  try {
+    const r = await fetch('/api/feature-access?feature=whatsappReact&username=' + encodeURIComponent(loggedInUsername));
+    const d = await r.json(); if (!d.success) throw new Error(d.message || 'Gagal memuat akses');
+    btn.disabled = (!d.enabled && !isAdminUser) || (d.vipOnly && !d.isVip && !isAdminUser);
+    if (!d.enabled && !isAdminUser) btn.textContent = 'Fitur dinonaktifkan';
+    else if (d.vipOnly && !d.isVip && !isAdminUser) btn.textContent = 'Khusus VIP';
+    else btn.textContent = 'Kirim React';
+  } catch (e) { showToast('Gagal memuat akses fitur', 'error'); }
+}
+// Info proxy hanya dikirim server ke admin, jadi user biasa tidak pernah melihatnya.
+function whatsappReactAdminProxyHtml(proxy) {
+  if (!isAdminUser || !proxy) return '';
+  return '<div class="mono" style="margin-top:6px;padding-top:6px;border-top:1px dashed var(--line);font-size:10.5px;color:var(--warn);">Proxy (admin): ' + escapeHtml(proxy.masked || proxy.id || '-') + (proxy.exit_ip ? ' • exit ' + escapeHtml(proxy.exit_ip) : '') + '</div>';
+}
+function whatsappReactAuth() { return { username: loggedInUsername, token: localStorage.getItem('authToken') || '' }; }
+function showWhatsAppReactResult(ok, html) {
+  const el = document.getElementById('wr-result'); if (!el) return;
+  el.innerHTML = '<div style="padding:10px;border:1px solid ' + (ok ? 'rgba(34,197,94,.3)' : 'rgba(248,113,113,.3)') + ';border-radius:8px;background:' + (ok ? 'var(--ok-soft)' : 'var(--err-soft)') + ';font-size:12px;word-break:break-word;">' + html + '</div>';
+  el.classList.remove('hide');
+}
+async function handleWhatsAppChannelCheck() {
+  if (!loggedInUsername) return showToast('Harus login!', 'error');
+  const url = String(document.getElementById('wr-url').value || '').trim();
+  if (!url) return showToast('Masukkan URL postingan saluran WhatsApp.', 'error');
+  const btn = document.getElementById('btn-wr-channel'), loading = document.getElementById('wr-loading');
+  btn.disabled = true; loading.textContent = 'Memeriksa informasi saluran...'; loading.classList.remove('hide');
+  try {
+    const r = await fetch('/api/whatsapp-channel-check', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({...whatsappReactAuth(), url}) });
+    const d = await r.json();
+    if (!d.success) throw new Error(d.message || 'Gagal memeriksa saluran');
+    const c = d.channel || {};
+    showWhatsAppReactResult(true, '<b>Informasi Saluran</b><br>Nama: ' + escapeHtml(c.name || '-') + '<br>Pengikut: ' + escapeHtml(String(c.subscribers ?? 0)) + '<br>Verifikasi: ' + escapeHtml(c.verification || 'UNVERIFIED') + '<br>Mode reaction: ' + escapeHtml(c.reactionMode || '-') + whatsappReactAdminProxyHtml(d.proxy) );
+  } catch(e) { showWhatsAppReactResult(false, escapeHtml(e.message || 'Pemeriksaan saluran gagal.')); }
+  finally { loading.classList.add('hide'); btn.disabled = false; }
+}
+async function handleWhatsAppReact() {
+  if (!loggedInUsername) return showToast('Harus login!', 'error');
+  const url = String(document.getElementById('wr-url').value || '').trim();
+  const emojis = String(document.getElementById('wr-emojis').value || '❤️ 👍').trim();
+  if (!url) return showToast('Masukkan URL postingan saluran WhatsApp.', 'error');
+  const btn = document.getElementById('btn-wr-send'), loading = document.getElementById('wr-loading');
+  btn.disabled = true; loading.textContent = 'Mengirim reaction WhatsApp...'; loading.classList.remove('hide');
+  try {
+    const r = await fetch('/api/whatsapp-react', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({...whatsappReactAuth(), url, emojis}) });
+    const d = await r.json();
+    if (d.quotaInfo) updateQuotaDisplay(d.quotaInfo);
+    if (!d.success) { const err = new Error(d.message || 'Reaction gagal dikirim'); err.proxy = d.proxy; err.orderId = d.orderId; throw err; }
+    showWhatsAppReactResult(true, escapeHtml(d.message || 'Reaction berhasil dikirim.') + '<br>Emoji: ' + escapeHtml((d.emojis || []).join(' ')) + (d.orderId ? '<br>ID Order: <span class="mono">' + escapeHtml(d.orderId) + '</span>' : '') + (isAdminUser && d.upstreamMessage ? '<br>Respon server: ' + escapeHtml(d.upstreamMessage) : '') + whatsappReactAdminProxyHtml(d.proxy));
+    showToast('Reaction WhatsApp berhasil dikirim!', 'success');
+    lastMyOrdersFetch = 0;
+  } catch(e) { showWhatsAppReactResult(false, escapeHtml(e.message || 'Reaction gagal.') + (e.orderId ? '<br>ID Order: <span class="mono">' + escapeHtml(e.orderId) + '</span>' : '') + whatsappReactAdminProxyHtml(e.proxy)); showToast(e.message || 'Reaction gagal', 'error', 4500); }
+  finally { loading.classList.add('hide'); btn.disabled = false; loadWhatsAppReactAccess(); }
+}
+async function handleWhatsAppProxyCheck() {
+  if (!isAdminUser) return showToast('Akses ditolak!', 'error');
+  const btn = document.getElementById('btn-wr-proxy'), out = document.getElementById('wr-proxy-result');
+  btn.disabled = true; btn.textContent = 'Memeriksa proxy...';
+  try {
+    const r = await fetch('/api/whatsapp-proxy-check', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(whatsappReactAuth()) });
+    const d = await r.json(); if (!d.success) throw new Error(d.message || 'Cek proxy gagal');
+    const sm = d.summary || {};
+    out.innerHTML = '<div style="font-size:11px;line-height:1.7;">Proxy aktif: <b>' + sm.active_unique_ips + '</b><br>Tersedia: <b>' + sm.available_ips + '</b><br>Habis: <b>' + sm.exhausted_ips + '</b><br>Tidak aktif: <b>' + sm.inactive_entries + '</b><br>Sisa kuota pool: <b>' + sm.total_remaining + '</b></div>';
+    out.classList.remove('hide');
+  } catch(e) { out.textContent = e.message || 'Cek proxy gagal'; out.classList.remove('hide'); }
+  finally { btn.disabled = false; btn.textContent = 'Cek Proxy Aktif'; }
+}
+
 // ====== NETFLIX PREMIUM TOKEN POOL ======
 function netflixAuthPayload() { return { username: loggedInUsername, token: localStorage.getItem('authToken') || '' }; }
 async function loadNetflixAccess() {
@@ -4452,9 +5121,9 @@ async function adminAddNetflixTokens() {
 
 // ====== VISIBILITAS FITUR OTOMATIS ======
 // Fitur yang dinonaktifkan admin langsung hilang (menu + halaman) tanpa pesan "fitur dinonaktifkan".
-const VIEW_FEATURE_ID = { generator:'generator', hdfoto:'hdfoto', hdvideo:'hdvideo', capcutpro:'capcutPro', instagramLikes:'instagramLikes', channelVote:'channelVote', netflixPremium:'netflixPremium' };
-const FEATURE_VIEW_ORDER = ['generator', 'hdfoto', 'hdvideo', 'capcutpro', 'instagramLikes', 'channelVote', 'netflixPremium'];
-const FEATURE_SECTION_IDS = { generator:'terminal-view', hdfoto:'section-hdfoto', hdvideo:'section-hdvideo', capcutpro:'section-capcutpro', instagramLikes:'section-instagramLikes', channelVote:'section-channelVote', netflixPremium:'section-netflixPremium' };
+const VIEW_FEATURE_ID = { generator:'generator', hdfoto:'hdfoto', capcutpro:'capcutPro', instagramLikes:'instagramLikes', channelVote:'channelVote', whatsappReact:'whatsappReact', netflixPremium:'netflixPremium' };
+const FEATURE_VIEW_ORDER = ['generator', 'hdfoto', 'capcutpro', 'instagramLikes', 'channelVote', 'whatsappReact', 'netflixPremium'];
+const FEATURE_SECTION_IDS = { generator:'terminal-view', hdfoto:'section-hdfoto', capcutpro:'section-capcutpro', instagramLikes:'section-instagramLikes', channelVote:'section-channelVote', whatsappReact:'section-whatsappReact', netflixPremium:'section-netflixPremium' };
 let featureAccessMap = null;
 let featureVisibilityTimer = null;
 
@@ -4509,8 +5178,8 @@ async function loadAdminFeatureAccess() {
     const res = await fetch('/api/admin/feature-access?username=' + encodeURIComponent(loggedInUsername) + '&token=' + encodeURIComponent(localStorage.getItem('authToken') || ''));
     const data = await res.json();
     if (!data.success) throw new Error(data.message || 'Gagal');
-    const featureOrder = ['generator','hdfoto','hdvideo','capcutPro','instagramLikes','channelVote','netflixPremium'];
-    const names = { generator:'Alight Motion Premium', hdfoto:'HD Foto', hdvideo:'HD Video', capcutPro:'CapCut Pro', instagramLikes:'Instagram Likes', channelVote:'Vote Saluran', netflixPremium:'Netflix Premium' };
+    const featureOrder = ['generator','hdfoto','capcutPro','instagramLikes','channelVote','whatsappReact','netflixPremium'];
+    const names = { generator:'Alight Motion Premium', hdfoto:'HD Foto', capcutPro:'CapCut Pro', instagramLikes:'Instagram Likes', channelVote:'Vote Saluran', whatsappReact:'React WhatsApp', netflixPremium:'Netflix Premium' };
     box.innerHTML = featureOrder.map(id => {
       const f = data.features[id] || {enabled:true,vipOnly:false};
       return '<div style="padding:9px;border:1px solid var(--line);border-radius:8px;background:var(--bg-0);"><div style="display:flex;justify-content:space-between;gap:8px;align-items:center;"><div><b>' + escapeHtml(names[id] || id) + '</b><div style="font-size:9.5px;color:var(--text-2);">Atur akses fitur user</div></div><span class="badge ' + (f.enabled ? 'badge-ok' : 'badge-err') + '">' + (f.enabled ? 'AKTIF' : 'MATI') + (f.vipOnly ? ' • VIP' : '') + '</span></div><div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;margin-top:8px;"><button class="btn btn-xs" onclick="saveFeatureAccess(\\'' + id + '\\',true,false)">Semua User</button><button class="btn btn-xs" onclick="saveFeatureAccess(\\'' + id + '\\',true,true)">VIP Saja</button><button class="btn btn-ghost btn-xs" onclick="saveFeatureAccess(\\'' + id + '\\',false,' + (!!f.vipOnly) + ')">Nonaktifkan</button></div></div>';
@@ -4616,8 +5285,8 @@ function renderMyOrders() {
   document.getElementById('my-orders-am').innerText = Number(amCount).toLocaleString('id-ID');
   if (filtered.length === 0) { container.innerHTML = '<p style="font-size:11px; color:var(--text-2); text-align:center; padding:12px; font-style:italic;">' + (search ? 'Tidak cocok' : 'Belum ada') + '</p>'; return; }
   container.innerHTML = filtered.map(o => {
-        const typeLabel = o.type === 'am' ? 'Alight Motion' : o.type === 'hd' ? 'HD Foto' : o.type === 'hdvideo' ? 'HD Video' : o.type === 'capcut' ? 'CapCut Pro' : o.type === 'ngl' ? 'NGL Spam' : o.type === 'instagram-likes' ? 'Instagram Likes' : o.type === 'channel-vote' ? 'Vote Saluran' : o.type === 'apk' ? 'APK Build' : 'Unknown';
-    const typeBadge = o.type === 'am' ? 'badge-accent' : (o.type === 'hd' || o.type === 'hdvideo') ? 'badge-ok' : (o.type === 'instagram-likes' || o.type === 'channel-vote') ? 'badge-info' : o.type === 'apk' ? 'badge-warn' : 'badge-muted';
+        const typeLabel = o.type === 'am' ? 'Alight Motion' : o.type === 'hd' ? 'HD Foto' : o.type === 'hdvideo' ? 'HD Video' : o.type === 'capcut' ? 'CapCut Pro' : o.type === 'ngl' ? 'NGL Spam' : o.type === 'instagram-likes' ? 'Instagram Likes' : o.type === 'channel-vote' ? 'Vote Saluran' : o.type === 'whatsapp-react' ? 'React WhatsApp' : o.type === 'apk' ? 'APK Build' : 'Unknown';
+    const typeBadge = o.type === 'am' ? 'badge-accent' : (o.type === 'hd' || o.type === 'hdvideo') ? 'badge-ok' : (o.type === 'instagram-likes' || o.type === 'channel-vote' || o.type === 'whatsapp-react') ? 'badge-info' : o.type === 'apk' ? 'badge-warn' : 'badge-muted';
     const timeStr = new Date(o.timestamp).toLocaleString('id-ID', { day:'2-digit', month:'short', year:'numeric', hour:'2-digit', minute:'2-digit' });
     return '<div class="hist-item">' +
       '<div style="display:flex; justify-content:space-between; align-items:flex-start; margin-bottom:8px;">' +
@@ -4626,7 +5295,7 @@ function renderMyOrders() {
       '</div>' +
       '<div style="padding:8px 10px; background:var(--bg-0); border-radius:7px; margin-bottom:7px;"><div style="font-size:9px; color:var(--text-2); text-transform:uppercase; font-weight:700; margin-bottom:2px;">Detail</div><div class="mono" style="font-size:11px; word-break:break-all;">' + escapeHtml(o.detail || '-') + '</div></div>' +
       (o.result ? '<div style="padding:8px 10px; background:var(--info-soft); border-radius:7px; margin-bottom:7px;"><div style="font-size:9px; color:var(--info); text-transform:uppercase; font-weight:700; margin-bottom:2px;">Hasil</div><div class="mono" style="font-size:10px; word-break:break-all;">' + escapeHtml(o.result.substring(0, 200)) + (o.result.length > 200 ? '...' : '') + '</div></div>' : '') +
-      '<div style="display:flex; justify-content:space-between; align-items:center; font-size:9px; color:var(--text-2); padding-top:6px; border-top:1px solid var(--line);"><span>' + timeStr + '</span><span class="badge badge-ok" style="font-size:9px;">Sukses</span></div>' +
+      '<div style="display:flex; justify-content:space-between; align-items:center; font-size:9px; color:var(--text-2); padding-top:6px; border-top:1px solid var(--line);"><span>' + timeStr + '</span>' + (o.status === 'failed' ? '<span class="badge badge-err" style="font-size:9px;">Gagal</span>' : '<span class="badge badge-ok" style="font-size:9px;">Sukses</span>') + '</div>' +
     '</div>';
   }).join('');
 }
@@ -4644,7 +5313,7 @@ async function loadAdminOrders(force = false) {
   try {
     // Orderan dan riwayat request diambil bersamaan lalu ditampilkan dalam satu daftar
     const [ordersData, logsData] = await Promise.all([
-      fetch('/api/admin/orders?username=' + encodeURIComponent(loggedInUsername)).then(r => r.json()).catch(() => null),
+      fetch('/api/admin/orders?' + authQ).then(r => r.json()).catch(() => null),
       fetch('/api/admin/request-logs?' + authQ).then(r => r.json()).catch(() => null)
     ]);
     allOrders = (ordersData && ordersData.success && ordersData.orders) ? ordersData.orders : [];
@@ -4668,7 +5337,7 @@ function setAdminOrderFilter(filter) {
   renderAdminOrders();
 }
 
-const ADMIN_ORDER_LABELS = { 'am': 'Alight Motion', 'hd': 'HD Foto', 'hdvideo': 'HD Video', 'capcut': 'CapCut Pro', 'instagram-likes': 'Instagram Likes', 'channel-vote': 'Vote Saluran' };
+const ADMIN_ORDER_LABELS = { 'am': 'Alight Motion', 'hd': 'HD Foto', 'hdvideo': 'HD Video', 'capcut': 'CapCut Pro', 'instagram-likes': 'Instagram Likes', 'channel-vote': 'Vote Saluran', 'whatsapp-react': 'React WhatsApp' };
 
 // Gabungkan orderan + riwayat request jadi satu daftar. Request sukses yang sudah punya orderan
 // (user sama, jenis sama, selisih waktu < 2 menit) ditampilkan sekali saja lengkap dengan ID order-nya.
@@ -4678,14 +5347,16 @@ function buildAdminActivityList() {
   const orders = (allOrders || []).filter(o => o);
   (adminRequestLogs || []).forEach(l => {
     let match = null;
-    if (l.ok && l.orderType) {
-      match = orders.find(o => !used.has(o.orderId) && o.username === l.username && o.type === l.orderType && Math.abs((o.timestamp || 0) - (l.timestamp || 0)) < 120000);
+    if (l.orderType) {
+      // Request sukses dipasangkan dengan order sukses, request gagal dipasangkan dengan order berstatus gagal (mis. React WhatsApp)
+      match = orders.find(o => !used.has(o.orderId) && o.username === l.username && o.type === l.orderType && ((o.status === 'failed') === !l.ok) && Math.abs((o.timestamp || 0) - (l.timestamp || 0)) < 120000);
       if (match) used.add(match.orderId);
     }
     items.push({
       ts: l.timestamp || 0, username: l.username || '-', group: l.type,
       label: l.label || l.path || '-', detail: (match && match.detail) || l.detail || '',
-      orderId: match ? match.orderId : '', status: l.status, ok: !!l.ok, hasStatus: true
+      orderId: match ? match.orderId : '', status: l.status, ok: !!l.ok, hasStatus: true,
+      result: match ? (match.result || '') : '', adminProxy: match ? (match.adminProxy || '') : ''
     });
   });
   orders.forEach(o => {
@@ -4693,7 +5364,8 @@ function buildAdminActivityList() {
     items.push({
       ts: o.timestamp || 0, username: o.username || '-', group: o.type,
       label: ADMIN_ORDER_LABELS[o.type] || o.type || 'Order', detail: o.detail || '',
-      orderId: o.orderId || '', status: '', ok: true, hasStatus: false
+      orderId: o.orderId || '', status: '', ok: o.status !== 'failed', hasStatus: o.status === 'failed',
+      result: o.result || '', adminProxy: o.adminProxy || ''
     });
   });
   return items.sort((a, b) => b.ts - a.ts);
@@ -4702,7 +5374,7 @@ function buildAdminActivityList() {
 function renderAdminOrders() {
   const container = document.getElementById('admin-orders-list');
   if (!container) return;
-  const mainGroups = ['am', 'hd', 'hdvideo', 'netflix', 'ai'];
+  const mainGroups = ['am', 'hd', 'whatsapp-react', 'netflix', 'ai'];
   const search = (document.getElementById('admin-order-search')?.value || '').toLowerCase().trim();
   let filtered = buildAdminActivityList();
   if (currentAdminOrderFilter === 'other') filtered = filtered.filter(i => mainGroups.indexOf(i.group) === -1);
@@ -4721,6 +5393,8 @@ function renderAdminOrders() {
         '</div>' + badge +
       '</div>' +
       (i.detail ? '<div class="mono" style="font-size:10px; color:var(--text-1); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">' + escapeHtml(i.detail) + '</div>' : '') +
+      (i.group === 'whatsapp-react' && i.result ? '<div style="font-size:9.5px; color:var(--text-2); margin-top:2px; word-break:break-word;">Hasil: ' + escapeHtml(i.result) + '</div>' : '') +
+      (i.adminProxy ? '<div class="mono" style="font-size:9.5px; color:var(--warn); margin-top:2px; word-break:break-all;">Proxy: ' + escapeHtml(i.adminProxy) + '</div>' : '') +
       '<div style="font-size:8.5px; color:var(--text-2); margin-top:3px;">' + timeStr + '</div>' +
     '</div>';
   }).join('') + (total > adminOrdersShown
@@ -4869,198 +5543,6 @@ async function handleGenerateHd() {
   } finally {
     if (hdProgressTimer) { clearInterval(hdProgressTimer); hdProgressTimer = null; }
     btn.disabled = !hdSelectedDataUrl; btnText.innerText = 'Generate HD';
-  }
-}
-
-// ====== HD VIDEO ======
-let hvFile = null;
-let hvResultUrl = '';
-let hvProgressTimer = null;
-const HV_MAX_FILE_BYTES = 200 * 1024 * 1024;
-const HV_DIRECT_BYTES = 3 * 1024 * 1024; // di bawah ini dikirim langsung, di atas ini diunggah bertahap
-const HV_CHUNK_SIZE = 3 * 1024 * 1024;
-const HV_DIRECT_LIMIT_LABEL = '200MB';
-
-function updateHvQuotaDisplay() {
-  const el = document.getElementById('hv-quota-display');
-  if (!el) return;
-  const remain = isAdminUser ? 0 : Math.max(0, userQuotaData.totalQuota - userQuotaData.usedQuota);
-  el.innerText = isAdminUser ? '∞' : remain.toLocaleString('id-ID');
-  el.style.color = (isAdminUser || remain > 0) ? 'white' : 'var(--err)';
-}
-
-async function loadHvAccess() {
-  const btn = document.getElementById('btn-generate-hv');
-  if (!btn || !loggedInUsername) return;
-  try {
-    const res = await fetch('/api/feature-access?feature=hdvideo&username=' + encodeURIComponent(loggedInUsername));
-    const data = await res.json();
-    if (!data.success) return;
-    if (!data.enabled && !isAdminUser) { refreshFeatureVisibility(); return; }
-    if (data.vipOnly && !data.isVip && !isAdminUser) { btn.disabled = true; document.getElementById('hv-btn-text').innerText = 'Khusus VIP'; }
-    else { document.getElementById('hv-btn-text').innerText = 'Generate HD Video'; btn.disabled = !hvFile && !String(document.getElementById('hv-url-input') && document.getElementById('hv-url-input').value || '').trim(); }
-  } catch (e) {}
-}
-
-function processHvFile(file) {
-  if (!file) return;
-  if (String(file.type).indexOf('video/') !== 0) return showToast('File harus berupa video', 'error');
-  if (file.size > HV_MAX_FILE_BYTES) return showToast('Ukuran video maksimal 200MB. Untuk video lebih besar gunakan URL.', 'error');
-  const urlInput = document.getElementById('hv-url-input');
-  if (urlInput) urlInput.value = '';
-  hvFile = file;
-  const prev = document.getElementById('hv-preview');
-  if (prev.src) { try { URL.revokeObjectURL(prev.src); } catch (e) {} }
-  prev.src = URL.createObjectURL(file);
-  document.getElementById('hv-preview-wrap').classList.remove('hide');
-  document.getElementById('hv-empty').classList.add('hide');
-  document.getElementById('hv-file-info').innerText = file.name + ' • ' + (file.size / 1048576).toFixed(2) + ' MB';
-  document.getElementById('hv-result-container').classList.add('hide');
-  document.getElementById('btn-generate-hv').disabled = false;
-}
-
-function handleHvUrlInput() {
-  const input = document.getElementById('hv-url-input');
-  const url = String(input && input.value || '').trim();
-  if (url) {
-    hvFile = null;
-    document.getElementById('hv-preview-wrap').classList.add('hide');
-    document.getElementById('hv-empty').classList.remove('hide');
-    document.getElementById('hv-file-info').innerText = 'URL video: ' + url;
-    document.getElementById('btn-generate-hv').disabled = false;
-  } else {
-    document.getElementById('btn-generate-hv').disabled = !hvFile;
-  }
-}
-
-function handleHvFileSelect(e) {
-  processHvFile(e.target.files && e.target.files[0]);
-  e.target.value = '';
-}
-
-function clearHvVideo() {
-  hvFile = null; hvResultUrl = '';
-  const urlInput = document.getElementById('hv-url-input');
-  if (urlInput) urlInput.value = '';
-  const prev = document.getElementById('hv-preview');
-  if (prev) { try { if (prev.src) URL.revokeObjectURL(prev.src); } catch (e) {} prev.removeAttribute('src'); prev.load(); }
-  const rv = document.getElementById('hv-result-video');
-  if (rv) { rv.removeAttribute('src'); rv.load(); }
-  document.getElementById('hv-preview-wrap').classList.add('hide');
-  document.getElementById('hv-empty').classList.remove('hide');
-  document.getElementById('hv-file-info').innerText = '';
-  document.getElementById('hv-result-container').classList.add('hide');
-  document.getElementById('hv-loading').classList.add('hide');
-  document.getElementById('btn-generate-hv').disabled = true;
-}
-
-function downloadHvResult() {
-  if (!hvResultUrl) return showToast('Belum ada hasil', 'error');
-  const a = document.createElement('a');
-  a.href = hvResultUrl + '?download=1';
-  a.download = 'hd-video-' + Date.now() + '.mp4';
-  document.body.appendChild(a); a.click(); a.remove();
-}
-
-async function handleGenerateHv() {
-  if (!loggedInUsername) return showToast('Harus login!', 'error');
-  if (!guardServerOnline('HD Video')) return;
-  const hvUrl = String(document.getElementById('hv-url-input') && document.getElementById('hv-url-input').value || '').trim();
-  if (!hvFile && !hvUrl) return showToast('Pilih video atau masukkan URL video!', 'error');
-  const btn = document.getElementById('btn-generate-hv');
-  const btnText = document.getElementById('hv-btn-text');
-  const loadingEl = document.getElementById('hv-loading');
-  const statusText = document.getElementById('hv-status-text');
-  const fill = document.getElementById('hv-progress-fill');
-  btn.disabled = true; btnText.innerText = 'Memproses...';
-  loadingEl.classList.remove('hide'); fill.style.width = '5%'; statusText.innerText = 'Mengunggah & memproses video...';
-  document.getElementById('hv-result-container').classList.add('hide');
-  let pct = 5;
-  if (hvProgressTimer) clearInterval(hvProgressTimer);
-  hvProgressTimer = setInterval(function() { pct = Math.min(92, pct + 1.5); fill.style.width = pct + '%'; }, 1500);
-  try {
-    let res;
-    if (hvUrl) {
-      statusText.innerText = 'Mengambil video dari URL...';
-      res = await fetch('/api/hd-video', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Username': loggedInUsername, 'X-Token': localStorage.getItem('authToken') || '' }, body: JSON.stringify({ url: hvUrl }) });
-    } else if (hvFile.size <= HV_DIRECT_BYTES) {
-      res = await fetch('/api/hd-video', { method: 'POST', headers: { 'Content-Type': 'application/octet-stream', 'X-Username': loggedInUsername, 'X-Token': localStorage.getItem('authToken') || '' }, body: hvFile });
-    } else {
-      // Video besar: unggah per potongan 3MB (tidak kena batas body 4MB), lalu server menggabung & memproses
-      if (hvProgressTimer) { clearInterval(hvProgressTimer); hvProgressTimer = null; }
-      const total = Math.ceil(hvFile.size / HV_CHUNK_SIZE);
-      const rnd = new Uint8Array(16); crypto.getRandomValues(rnd);
-      const uploadId = Array.from(rnd).map(function(b) { return b.toString(16).padStart(2, '0'); }).join('');
-      const authHeaders = { 'X-Username': loggedInUsername, 'X-Token': localStorage.getItem('authToken') || '' };
-      let sent = 0;
-      const sendChunk = async function(i) {
-        const blob = hvFile.slice(i * HV_CHUNK_SIZE, Math.min(hvFile.size, (i + 1) * HV_CHUNK_SIZE));
-        let lastErr = null;
-        for (let attempt = 1; attempt <= 3; attempt++) {
-          try {
-            const r = await fetch('/api/hd-video/chunk', { method: 'POST', headers: Object.assign({ 'Content-Type': 'application/octet-stream', 'X-Upload-Id': uploadId, 'X-Chunk-Index': String(i), 'X-Total-Chunks': String(total) }, authHeaders), body: blob });
-            const t = await r.text(); let d = null; try { d = JSON.parse(t); } catch (e) {}
-            if (r.ok && d && d.success) return;
-            if (d && d.message && (r.status === 401 || r.status === 403 || r.status === 400 || r.status === 413)) throw Object.assign(new Error(d.message), { fatal: true });
-            lastErr = new Error((d && d.message) || 'Gagal mengunggah potongan video.');
-          } catch (e) { if (e.fatal) throw e; lastErr = e; }
-          await new Promise(function(ok) { setTimeout(ok, 800 * attempt); });
-        }
-        throw lastErr || new Error('Gagal mengunggah potongan video.');
-      };
-      const uploadList = async function(list) {
-        for (const i of list) {
-          statusText.innerText = 'Mengunggah video ' + (sent + 1) + '/' + total + '...';
-          await sendChunk(i);
-          sent++;
-          fill.style.width = (5 + Math.round(sent / total * 55)) + '%';
-        }
-      };
-      await uploadList(Array.from({ length: total }, function(_, i) { return i; }));
-      statusText.innerText = 'Menggabungkan & memproses video...';
-      pct = 62; fill.style.width = pct + '%';
-      hvProgressTimer = setInterval(function() { pct = Math.min(92, pct + 1.5); fill.style.width = pct + '%'; }, 1500);
-      const finalize = function() { return fetch('/api/hd-video', { method: 'POST', headers: Object.assign({ 'Content-Type': 'application/json' }, authHeaders), body: JSON.stringify({ uploadId: uploadId, totalChunks: total }) }); };
-      res = await finalize();
-      if (res.status === 409) {
-        // Ada potongan yang hilang (mis. server berpindah instance): unggah ulang yang hilang saja, coba sekali lagi
-        let miss = null; try { miss = JSON.parse(await res.clone().text()); } catch (e) {}
-        if (miss && Array.isArray(miss.missing) && miss.missing.length) {
-          sent = total - miss.missing.length;
-          if (hvProgressTimer) { clearInterval(hvProgressTimer); hvProgressTimer = null; }
-          await uploadList(miss.missing);
-          statusText.innerText = 'Menggabungkan & memproses video...';
-          hvProgressTimer = setInterval(function() { pct = Math.min(92, pct + 1.5); fill.style.width = pct + '%'; }, 1500);
-          res = await finalize();
-        }
-      }
-    }
-    const raw = await res.text();
-    let data;
-    try { data = JSON.parse(raw); } catch (e) { throw new Error((res.status === 502 || res.status === 503 || res.status === 504) ? 'Server timeout saat memproses video. Coba video yang lebih pendek atau resolusi lebih kecil.' : (raw.slice(0, 120) || 'Server mengembalikan respons yang tidak valid.')); }
-    if (data.quotaInfo) updateQuotaDisplay(data.quotaInfo);
-    if (!data.success) {
-      if (data.quotaInfo) { userQuotaData.usedQuota = (data.quotaInfo.usedQuota || 0) * 10; userQuotaData.totalQuota = (data.quotaInfo.totalQuota || 0) * 10; updateHvQuotaDisplay(); }
-      throw new Error(data.message || 'Gagal');
-    }
-    fill.style.width = '100%'; statusText.innerText = 'Berhasil!';
-    hvResultUrl = data.url;
-    const rv = document.getElementById('hv-result-video');
-    rv.src = data.url;
-    document.getElementById('hv-dims-info').innerText = data.before.width + 'x' + data.before.height + ' → ' + (data.after.width || '?') + 'x' + (data.after.height || '?');
-    document.getElementById('hv-result-note').innerText = 'Ukuran ' + (data.before.size / 1048576).toFixed(2) + ' MB → ' + (data.after.size / 1048576).toFixed(2) + ' MB • ' + data.seconds + ' detik • tersedia ' + data.expiresInMinutes + ' menit, segera download';
-    document.getElementById('hv-result-container').classList.remove('hide');
-    if (data.quotaInfo) { userQuotaData.usedQuota = (data.quotaInfo.usedQuota || 0) * 10; userQuotaData.totalQuota = (data.quotaInfo.totalQuota || 0) * 10; updateHvQuotaDisplay(); }
-    showToast('Order ID: ' + data.orderId, 'order', 5000);
-    setTimeout(function() { loadingEl.classList.add('hide'); }, 1200);
-  } catch (err) {
-    statusText.innerText = 'Gagal';
-    showToast(err.message || 'Gagal', 'error', 4500);
-    setTimeout(function() { loadingEl.classList.add('hide'); }, 2500);
-    loadVerifiedEmails(true);
-  } finally {
-    if (hvProgressTimer) { clearInterval(hvProgressTimer); hvProgressTimer = null; }
-    btn.disabled = !hvFile && !String(document.getElementById('hv-url-input') && document.getElementById('hv-url-input').value || '').trim(); btnText.innerText = 'Generate HD Video';
   }
 }
 
@@ -6498,6 +6980,7 @@ async function checkNewChatMessages() {
     const res = await fetch('/api/chat/messages');
     const data = await res.json();
     if (data.success && data.messages) {
+      notifyChatMentions(data.messages);
       const entries = Object.entries(data.messages).sort((a,b) => a[1].timestamp - b[1].timestamp);
       if (entries.length > 0) {
         const latestId = entries[entries.length - 1][0];
@@ -6516,7 +6999,7 @@ async function loadGlobalChat(force = false) {
   try {
     const res = await fetch('/api/chat/messages');
     const data = await res.json();
-    lastChatFetch = now; setCache('globalChat', data, CACHE_DURATION.chat); renderGlobalChat(data);
+    lastChatFetch = now; setCache('globalChat', data, CACHE_DURATION.chat); if (data && data.success && data.messages) notifyChatMentions(data.messages); renderGlobalChat(data);
   } catch(e) { container.innerHTML = '<p style="font-size:11px; color:var(--err); text-align:center; padding:12px;">Gagal</p>'; }
 }
 
@@ -6595,32 +7078,205 @@ function renderGlobalChat(data) {
     const timeStr = isToday ? time : date + ' ' + time;
     const avatar = msg.avatar ? '<img src="' + escapeHtml(msg.avatar) + '" alt="avatar">' : escapeHtml(String(msg.username || '?').charAt(0).toUpperCase());
     const roleBadge = isAdmin ? '<span class="chat-role-badge chat-role-vip">ADMIN</span>' : (isVip ? '<span class="chat-role-badge chat-role-vip">VIP</span>' : '<span class="chat-role-badge chat-role-user">USER</span>');
-    const ownAttrs = isMe && !isPoll ? ' onclick="if(event.target.closest(\\'button\\')) return; openChatMessageActions(\\'' + id + '\\')" oncontextmenu="event.preventDefault();openChatMessageActions(\\'' + id + '\\')"' : '';
-    const bodyHtml = isPoll ? renderChatPoll(id, msg) : '<div>' + escapeHtml(msg.message) + (msg.editedAt ? '<span class="chat-edit-mark">(diedit)</span>' : '') + '</div>';
-    return '<div class="chat-msg ' + bubbleClass + '" data-message-id="' + escapeHtml(id) + '"' + ownAttrs + '><div class="chat-msg-header"><span class="chat-user-avatar">' + avatar + '</span><span>' + escapeHtml(msg.username) + '</span>' + roleBadge + '</div>' + bodyHtml + renderChatReactions(id, msg) + '<div class="chat-time">' + timeStr + '</div></div>';
+    const ownAttrs = ' onclick="if(event.target.closest(&quot;button,.chat-mention,.chat-reply-quote&quot;)) return; openChatMessageActions(this.dataset.messageId)" oncontextmenu="event.preventDefault();openChatMessageActions(this.dataset.messageId)"';
+    const mentionedClass = (!isMe && chatIsMentioningMe(msg)) ? ' chat-msg-mentioned' : '';
+    const bodyHtml = isPoll ? renderChatPoll(id, msg) : renderChatReplyQuote(msg) + '<div>' + renderChatText(msg) + (msg.editedAt ? '<span class="chat-edit-mark">(diedit)</span>' : '') + '</div>';
+    return '<div class="chat-msg ' + bubbleClass + mentionedClass + '" data-message-id="' + escapeHtml(id) + '"' + ownAttrs + '><div class="chat-msg-header"><span class="chat-user-avatar">' + avatar + '</span><span>' + escapeHtml(msg.username) + '</span>' + roleBadge + '</div>' + bodyHtml + renderChatReactions(id, msg) + '<div class="chat-time">' + timeStr + '</div></div>';
   }).join('');
   if (wasAtBottom || prevTop === 0) container.scrollTop = container.scrollHeight;
   else container.scrollTop = prevTop;
+  bindChatSwipeReply(container);
   updateOnlineCount(onlineUsersCount);
+}
+
+// ====== CHAT: TAG USER & BALAS PESAN (gaya WhatsApp) ======
+function chatMe() { return String(loggedInUsername || '').toLowerCase(); }
+function chatMsgSnippet(msg) {
+  if (!msg) return '';
+  if (msg.type === 'poll' && msg.poll) return '📊 ' + String(msg.poll.question || 'Polling');
+  return String(msg.message || '');
+}
+function chatIsMentioningMe(msg) {
+  const me = chatMe();
+  if (!me || !msg || String(msg.username || '').toLowerCase() === me) return false;
+  if (Array.isArray(msg.mentions) && msg.mentions.indexOf(me) !== -1) return true;
+  return !!(msg.replyTo && String(msg.replyTo.username || '').toLowerCase() === me);
+}
+function renderChatText(msg) {
+  const me = chatMe();
+  const known = Array.isArray(msg.mentions) ? msg.mentions : [];
+  return escapeHtml(msg.message).replace(/(^|[^A-Za-z0-9_.-])@([A-Za-z0-9_.-]+)/g, function(full, pre, raw) {
+    const name = raw.replace(/[.-]+$/, '');
+    const rest = raw.slice(name.length);
+    const lower = name.toLowerCase();
+    if (!name || known.indexOf(lower) === -1) return full;
+    return pre + '<span class="chat-mention' + (lower === me ? ' chat-mention-me' : '') + '" data-u="' + lower + '" onclick="event.stopPropagation();mentionChatUser(this.dataset.u)">@' + name + '</span>' + rest;
+  });
+}
+function renderChatReplyQuote(msg) {
+  if (!msg || !msg.replyTo || !msg.replyTo.id) return '';
+  const r = msg.replyTo;
+  const who = String(r.username || '').toLowerCase() === chatMe() ? 'Kamu' : String(r.username || '?');
+  return '<div class="chat-reply-quote" data-id="' + escapeHtml(String(r.id)) + '" onclick="event.stopPropagation();scrollToChatMessage(this.dataset.id)"><div class="chat-reply-name">' + escapeHtml(who) + '</div><div class="chat-reply-text">' + escapeHtml(String(r.message || '').slice(0, 140)) + '</div></div>';
+}
+function scrollToChatMessage(id) {
+  const el = document.querySelector('#chat-messages [data-message-id="' + CSS.escape(id) + '"]');
+  if (!el) return showToast('Pesan asli sudah tidak tersedia', 'error');
+  el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  el.classList.remove('chat-msg-flash'); void el.offsetWidth; el.classList.add('chat-msg-flash');
+  setTimeout(function() { el.classList.remove('chat-msg-flash'); }, 1300);
+}
+function startChatReply(messageId) {
+  closeChatActionMenu();
+  const cached = getCached('globalChat');
+  const msg = cached && cached.messages ? cached.messages[messageId] : null;
+  if (!msg) return;
+  chatReplyTo = { id: messageId, username: String(msg.username || ''), message: chatMsgSnippet(msg) };
+  renderChatReplyBar();
+  const input = document.getElementById('chat-input');
+  if (input) input.focus();
+}
+function renderChatReplyBar() {
+  const bar = document.getElementById('chat-reply-bar');
+  if (!bar) return;
+  if (!chatReplyTo) { bar.classList.add('hide'); bar.innerHTML = ''; return; }
+  const who = chatReplyTo.username.toLowerCase() === chatMe() ? 'Kamu' : chatReplyTo.username;
+  bar.innerHTML = '<div class="chat-reply-quote" data-id="' + escapeHtml(chatReplyTo.id) + '" onclick="scrollToChatMessage(this.dataset.id)"><div class="chat-reply-name">Membalas ' + escapeHtml(who) + '</div><div class="chat-reply-text">' + escapeHtml(chatReplyTo.message.slice(0, 140)) + '</div></div><button class="chat-reply-close" title="Batal membalas" onclick="cancelChatReply()">&times;</button>';
+  bar.classList.remove('hide');
+}
+function cancelChatReply() { chatReplyTo = null; renderChatReplyBar(); }
+function mentionChatUser(username) {
+  closeChatActionMenu();
+  const u = String(username || '').toLowerCase();
+  const input = document.getElementById('chat-input');
+  if (!u || !input) return;
+  if (u === chatMe()) return;
+  const tag = '@' + u + ' ';
+  if (input.value.toLowerCase().indexOf('@' + u + ' ') === -1) {
+    const pos = input.selectionStart == null ? input.value.length : input.selectionStart;
+    const before = input.value.slice(0, pos);
+    const sep = before && before.slice(-1) !== ' ' ? ' ' : '';
+    input.value = before + sep + tag + input.value.slice(pos);
+    const caret = (before + sep + tag).length;
+    input.focus(); input.setSelectionRange(caret, caret);
+  } else input.focus();
+  hideChatMentionBox();
+}
+function getChatKnownUsers() {
+  const cached = getCached('globalChat');
+  const msgs = cached && cached.messages ? Object.values(cached.messages) : [];
+  msgs.sort(function(a, b) { return (b.timestamp || 0) - (a.timestamp || 0); });
+  const out = [];
+  msgs.forEach(function(m) { const u = String(m.username || '').toLowerCase(); if (u && out.indexOf(u) === -1) out.push(u); });
+  return out;
+}
+function getChatMentionQuery() {
+  const input = document.getElementById('chat-input');
+  if (!input) return null;
+  const pos = input.selectionStart == null ? input.value.length : input.selectionStart;
+  const m = input.value.slice(0, pos).match(/(^|[^A-Za-z0-9_.-])@([A-Za-z0-9_.-]{0,40})$/);
+  return m ? { query: m[2].toLowerCase(), start: pos - m[2].length - 1, end: pos } : null;
+}
+function handleChatMentionInput() {
+  const box = document.getElementById('chat-mention-box');
+  const q = getChatMentionQuery();
+  if (!box || !q) return hideChatMentionBox();
+  const me = chatMe();
+  const users = getChatKnownUsers().filter(function(u) { return u !== me && u.indexOf(q.query) !== -1; });
+  users.sort(function(a, b) { return (a.indexOf(q.query) === 0 ? 0 : 1) - (b.indexOf(q.query) === 0 ? 0 : 1); });
+  const list = users.slice(0, 6);
+  if (!list.length) return hideChatMentionBox();
+  box.innerHTML = list.map(function(u, i) {
+    return '<button class="' + (i === 0 ? 'active' : '') + '" data-u="' + escapeHtml(u) + '" onmousedown="event.preventDefault()" onclick="pickChatMention(this.dataset.u)">@' + escapeHtml(u) + '</button>';
+  }).join('');
+  box.classList.remove('hide');
+}
+function hideChatMentionBox() { const box = document.getElementById('chat-mention-box'); if (box) { box.classList.add('hide'); box.innerHTML = ''; } }
+function pickChatMention(username) {
+  const input = document.getElementById('chat-input');
+  const q = getChatMentionQuery();
+  if (!input || !q) return hideChatMentionBox();
+  const tag = '@' + username + ' ';
+  input.value = input.value.slice(0, q.start) + tag + input.value.slice(q.end);
+  const caret = q.start + tag.length;
+  input.focus(); input.setSelectionRange(caret, caret);
+  hideChatMentionBox();
+}
+function pickFirstChatMention() {
+  const box = document.getElementById('chat-mention-box');
+  if (!box || box.classList.contains('hide')) return false;
+  const first = box.querySelector('button');
+  if (!first) return false;
+  pickChatMention(first.dataset.u);
+  return true;
+}
+function notifyChatMentions(messages) {
+  const me = chatMe();
+  if (!me || !messages) return;
+  let maxTs = chatMentionNotifyTs;
+  let found = null;
+  Object.values(messages).forEach(function(m) {
+    const ts = Number(m && m.timestamp) || 0;
+    if (ts > maxTs) maxTs = ts;
+    if (chatMentionNotifyTs && ts > chatMentionNotifyTs && chatIsMentioningMe(m)) found = m;
+  });
+  chatMentionNotifyTs = maxTs;
+  if (found) {
+    const tagged = Array.isArray(found.mentions) && found.mentions.indexOf(me) !== -1;
+    showToast('@' + escapeHtml(found.username) + (tagged ? ' menandai kamu di Chat Global' : ' membalas pesanmu di Chat Global'), 'success', 4500);
+  }
+}
+function bindChatSwipeReply(container) {
+  if (chatSwipeBound || !container) return;
+  chatSwipeBound = true;
+  let sx = 0, sy = 0, el = null;
+  container.addEventListener('touchstart', function(e) { const t = e.touches[0]; el = e.target.closest('.chat-msg'); sx = t.clientX; sy = t.clientY; }, { passive: true });
+  container.addEventListener('touchmove', function(e) {
+    if (!el) return;
+    const t = e.touches[0]; const dx = t.clientX - sx; const dy = t.clientY - sy;
+    if (Math.abs(dy) > Math.abs(dx)) { el.style.transform = ''; return; }
+    if (dx > 0) el.style.transform = 'translateX(' + Math.min(dx, 70) + 'px)';
+  }, { passive: true });
+  container.addEventListener('touchend', function(e) {
+    if (!el) return;
+    const t = e.changedTouches[0]; const dx = t.clientX - sx; const dy = Math.abs(t.clientY - sy);
+    const target = el; el = null; target.style.transform = '';
+    if (dx > 60 && dy < 40 && target.dataset.messageId) startChatReply(target.dataset.messageId);
+  }, { passive: true });
 }
 
 function openChatMessageActions(messageId) {
   const cached = getCached('globalChat');
   const msg = cached && cached.messages ? cached.messages[messageId] : null;
-  if (!msg || String(msg.username || '').toLowerCase() !== String(loggedInUsername || '').toLowerCase() || msg.type === 'poll') return;
+  if (!msg) return;
+  const isMine = String(msg.username || '').toLowerCase() === chatMe();
+  const isPoll = msg.type === 'poll';
+  const sid = escapeHtml(messageId);
   closeChatActionMenu();
   const menu = document.createElement('div');
   menu.id = 'chat-action-menu';
   menu.className = 'chat-action-menu';
-  menu.innerHTML = '<button onclick="editChatMessage(\\'' + escapeHtml(messageId) + '\\')">Edit</button><button onclick="deleteOwnChatMessage(\\'' + escapeHtml(messageId) + '\\')">Hapus</button>';
+  let html = '<button data-id="' + sid + '" onclick="startChatReply(this.dataset.id)">Balas</button>';
+  if (!isMine && msg.username) html += '<button data-u="' + escapeHtml(String(msg.username).toLowerCase()) + '" onclick="mentionChatUser(this.dataset.u)">Tag @' + escapeHtml(msg.username) + '</button>';
+  if (!isPoll && msg.message) html += '<button data-id="' + sid + '" onclick="copyChatMessage(this.dataset.id)">Salin</button>';
+  if (isMine && !isPoll) html += '<button data-id="' + sid + '" onclick="editChatMessage(this.dataset.id)">Edit</button><button data-id="' + sid + '" onclick="deleteOwnChatMessage(this.dataset.id)">Hapus</button>';
+  else if (isAdminUser) html += '<button data-id="' + sid + '" onclick="closeChatActionMenu();deleteChatMessage(this.dataset.id)">Hapus (Admin)</button>';
+  menu.innerHTML = html;
   document.body.appendChild(menu);
   const source = document.querySelector('[data-message-id="' + CSS.escape(messageId) + '"]');
   const rect = source ? source.getBoundingClientRect() : { left: 20, bottom: 100, width: 0, height: 0 };
   menu.style.left = Math.min(Math.max(8, rect.left), window.innerWidth - 165) + 'px';
-  menu.style.top = Math.min(window.innerHeight - 100, rect.bottom + 6) + 'px';
+  menu.style.top = Math.min(window.innerHeight - 220, rect.bottom + 6) + 'px';
   setTimeout(() => document.addEventListener('click', closeChatActionMenu, { once:true }), 0);
 }
 function closeChatActionMenu() { const m = document.getElementById('chat-action-menu'); if (m) m.remove(); }
+function copyChatMessage(messageId) {
+  closeChatActionMenu();
+  const cached = getCached('globalChat');
+  const msg = cached && cached.messages ? cached.messages[messageId] : null;
+  if (!msg || !navigator.clipboard) return;
+  navigator.clipboard.writeText(String(msg.message || '')).then(function() { showToast('Pesan disalin', 'success'); }).catch(function() {});
+}
 async function deleteOwnChatMessage(messageId) {
   closeChatActionMenu();
   if (!confirm('Hapus pesan ini?')) return;
@@ -6653,10 +7309,12 @@ async function sendChatMessage() {
   const message = input.value.trim();
   if (!message) return;
   input.value = '';
+  hideChatMentionBox();
+  const replyId = chatReplyTo ? chatReplyTo.id : null;
   try {
-    const res = await fetch('/api/chat/send', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ username: loggedInUsername, message }) });
+    const res = await fetch('/api/chat/send', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ username: loggedInUsername, message, replyTo: replyId }) });
     const data = await res.json();
-    if (data.success) { lastChatFetch = 0; await loadGlobalChat(true); }
+    if (data.success) { cancelChatReply(); lastChatFetch = 0; await loadGlobalChat(true); const c = document.getElementById('chat-messages'); if (c) c.scrollTop = c.scrollHeight; }
     else { showToast(data.message || 'Gagal', 'error'); input.value = message; }
   } catch(e) { showToast('Kesalahan koneksi', 'error'); input.value = message; }
 }
@@ -7351,148 +8009,6 @@ const server = http.createServer(async (req, res) => {
       res.writeHead(200, { 'Content-Type': item.contentType, 'Content-Length': item.buffer.length, 'Cache-Control': 'no-store' });
       res.end(item.buffer);
 
-    } else if (parsedUrl.pathname.indexOf('/api/hd-video/result/') === 0 && (req.method === 'GET' || req.method === 'HEAD')) {
-      const hvTok = parsedUrl.pathname.slice('/api/hd-video/result/'.length);
-      const hvItem = /^[a-f0-9]{32}$/.test(hvTok) ? hdVideoResults.get(hvTok) : null;
-      if (!hvItem || hvItem.exp < Date.now() || !fs.existsSync(hvItem.path)) { res.writeHead(404, { 'Content-Type': 'text/plain' }); return res.end('Not found'); }
-      const hvTotal = hvItem.size;
-      const hvHeaders = { 'Content-Type': 'video/mp4', 'Accept-Ranges': 'bytes', 'Cache-Control': 'no-store' };
-      if (parsedUrl.searchParams.get('download') === '1') hvHeaders['Content-Disposition'] = 'attachment; filename="hd-video-' + hvTok.slice(0, 8) + '.mp4"';
-      let hvStart = 0, hvEnd = hvTotal - 1, hvCode = 200;
-      const hvRange = /^bytes=(\d*)-(\d*)$/.exec(String(req.headers.range || ''));
-      if (hvRange && (hvRange[1] || hvRange[2])) {
-        if (hvRange[1] === '') hvStart = Math.max(0, hvTotal - Number(hvRange[2]));
-        else { hvStart = Number(hvRange[1]); if (hvRange[2] !== '') hvEnd = Math.min(hvEnd, Number(hvRange[2])); }
-        if (hvStart > hvEnd || hvStart >= hvTotal) { res.writeHead(416, { 'Content-Range': 'bytes */' + hvTotal }); return res.end(); }
-        hvCode = 206;
-        hvHeaders['Content-Range'] = 'bytes ' + hvStart + '-' + hvEnd + '/' + hvTotal;
-      }
-      hvHeaders['Content-Length'] = hvEnd - hvStart + 1;
-      res.writeHead(hvCode, hvHeaders);
-      if (req.method === 'HEAD') return res.end();
-      fs.createReadStream(hvItem.path, { start: hvStart, end: hvEnd }).pipe(res);
-
-    } else if (parsedUrl.pathname === '/api/hd-video/chunk' && req.method === 'POST') {
-      // Terima 1 potongan video (application/octet-stream). Header: X-Username, X-Token, X-Upload-Id, X-Chunk-Index, X-Total-Chunks
-      const ckUser = String(req.headers['x-username'] || '').toLowerCase();
-      const ckToken = String(req.headers['x-token'] || '');
-      if (!ckUser || /[.#$\[\]\/\s]/.test(ckUser) || !(await validateSessionToken(ckUser, ckToken))) return jsonResponse(res, 401, { success: false, message: 'Sesi tidak valid. Silakan login ulang.' });
-      const ckUploadId = String(req.headers['x-upload-id'] || '');
-      const ckIndex = Number(req.headers['x-chunk-index']);
-      const ckTotal = Number(req.headers['x-total-chunks']);
-      if (!/^[a-f0-9]{16,64}$/.test(ckUploadId)) return jsonResponse(res, 400, { success: false, message: 'ID upload tidak valid.' });
-      if (!Number.isInteger(ckIndex) || !Number.isInteger(ckTotal) || ckTotal < 1 || ckTotal > HV_MAX_CHUNKS || ckIndex < 0 || ckIndex >= ckTotal) return jsonResponse(res, 400, { success: false, message: 'Data potongan video tidak valid.' });
-      if (Number(req.headers['content-length'] || 0) > HV_MAX_CHUNK_BYTES) return jsonResponse(res, 413, { success: false, message: 'Potongan video terlalu besar.' });
-      const ckUserObj = await getUserFromDb(ckUser);
-      if (!ckUserObj) return jsonResponse(res, 403, { success: false, message: 'User tidak valid!' });
-      try { await checkFeatureAccessForUser(ckUser, 'hdvideo'); } catch (e) { return jsonResponse(res, e.statusCode || 500, { success: false, message: e.message }); }
-      const ckDir = hvChunkSessionDir(ckUser, ckUploadId);
-      if (!fs.existsSync(ckDir)) fs.mkdirSync(ckDir, { recursive: true });
-      const ckFinal = path.join(ckDir, hvChunkName(ckIndex));
-      const ckTmp = ckFinal + '.tmp';
-      try { await saveRequestToFile(req, ckTmp, HV_MAX_CHUNK_BYTES); fs.renameSync(ckTmp, ckFinal); }
-      catch (e) { try { fs.unlinkSync(ckTmp); } catch (x) {} return jsonResponse(res, 400, { success: false, message: publicErr(e, 'Gagal menerima potongan video') }); }
-      jsonResponse(res, 200, { success: true, chunkIndex: ckIndex });
-
-    } else if (parsedUrl.pathname === '/api/hd-video' && req.method === 'POST') {
-      // Body = file video mentah (application/octet-stream). Identitas lewat header X-Username & X-Token.
-      const hvUser = String(req.headers['x-username'] || '').toLowerCase();
-      const hvToken = String(req.headers['x-token'] || '');
-      if (!hvUser || /[.#$\[\]\/\s]/.test(hvUser) || !(await validateSessionToken(hvUser, hvToken))) return jsonResponse(res, 401, { success: false, message: 'Sesi tidak valid. Silakan login ulang.' });
-      await checkAndExpireBonusQuota(hvUser);
-      const hvUserObj = await getUserFromDb(hvUser);
-      if (!hvUserObj) return jsonResponse(res, 403, { success: false, message: 'User tidak valid!' });
-      if (currentServerStatus !== 'online' && !hvUserObj.isAdmin) return jsonResponse(res, 403, { success: false, message: 'Server offline!' });
-      try { await checkFeatureAccessForUser(hvUser, 'hdvideo'); } catch (e) { return jsonResponse(res, e.statusCode || 500, { success: false, message: e.message }); }
-      const hvUsed0 = hvUserObj.activatedEmails ? hvUserObj.activatedEmails.length : 0;
-      const hvTotal0 = Number(hvUserObj.baseQuota || BASE_QUOTA) + Number(hvUserObj.bonusQuota || 0);
-      if (!hvUserObj.isAdmin && hvUsed0 >= hvTotal0) return jsonResponse(res, 403, { success: false, message: 'Limit request habis!' });
-      const isJsonMode = String(req.headers['content-type'] || '').toLowerCase().includes('application/json');
-      let hvUrl = '', hvUploadId = '', hvTotalChunks = 0, hvChunkDir = '';
-      if (isJsonMode) {
-        let hvBody = {};
-        try { hvBody = JSON.parse((await readBody(req)) || '{}') || {}; } catch (e) { return jsonResponse(res, 400, { success: false, message: 'Body video tidak valid.' }); }
-        hvUrl = String(hvBody.url || '').trim();
-        hvUploadId = String(hvBody.uploadId || '').trim();
-        hvTotalChunks = Number(hvBody.totalChunks || 0);
-        if (!hvUrl && !hvUploadId) return jsonResponse(res, 400, { success: false, message: 'URL video atau data upload diperlukan.' });
-        if (!hvUrl) {
-          if (!/^[a-f0-9]{16,64}$/.test(hvUploadId) || !Number.isInteger(hvTotalChunks) || hvTotalChunks < 1 || hvTotalChunks > HV_MAX_CHUNKS) return jsonResponse(res, 400, { success: false, message: 'Data upload video tidak valid.' });
-          hvChunkDir = hvChunkSessionDir(hvUser, hvUploadId);
-          const hvMissing = fs.existsSync(hvChunkDir) ? hvChunkMissing(hvChunkDir, hvTotalChunks) : Array.from({ length: hvTotalChunks }, (_, i) => i);
-          if (hvMissing.length) return jsonResponse(res, 409, { success: false, missing: hvMissing, message: 'Potongan video belum lengkap (' + (hvTotalChunks - hvMissing.length) + '/' + hvTotalChunks + '). Coba unggah ulang.' });
-        }
-      } else if (Number(req.headers['content-length'] || 0) > HV_MAX_DIRECT_BYTES) {
-        return jsonResponse(res, 413, { success: false, message: 'Video lebih dari 4MB harus diunggah bertahap. Muat ulang halaman lalu coba lagi.' });
-      }
-      const isUrlMode = !!hvUrl;
-      const isChunkMode = !hvUrl && !!hvUploadId;
-      if (hdVideoBusy >= HV_MAX_CONCURRENT) return jsonResponse(res, 429, { success: false, message: 'Server sedang memproses video lain. Coba lagi sebentar.' });
-      hdVideoBusy++;
-      const hvJob = 'hv_' + Date.now() + '_' + crypto.randomBytes(4).toString('hex');
-      const hvIn = path.join(HV_DIR, hvJob + '_in.bin');
-      const hvOut = path.join(HV_DIR, hvJob + '_out.mp4');
-      try {
-        try {
-          if (isUrlMode) await downloadRemoteVideoToFile(hvUrl, hvIn, HV_MAX_URL_BYTES);
-          else if (isChunkMode) hvAssembleChunks(hvChunkDir, hvTotalChunks, hvIn, HV_MAX_CHUNKED_BYTES);
-          else await saveRequestToFile(req, hvIn, HV_MAX_DIRECT_BYTES);
-        }
-        catch (e) { return jsonResponse(res, 400, { success: false, message: publicErr(e, isUrlMode ? 'Gagal mengambil video dari URL' : 'Gagal menerima video') }); }
-        let hvMeta;
-        try { hvMeta = await hdVideoProbe(hvIn); }
-        catch (e) { return jsonResponse(res, 500, { success: false, message: publicErr(e, 'Gagal membaca video') }); }
-        if (!hvMeta.width || !hvMeta.height) return jsonResponse(res, 400, { success: false, message: hvMeta.hint || 'File bukan video yang valid.' });
-        let hvInSize = 0; try { hvInSize = fs.statSync(hvIn).size; } catch (e) {}
-        if (hvChunkDir) { hvChunkCleanup(hvChunkDir); hvChunkDir = ''; }
-        if (hvMeta.duration > HV_MAX_SECONDS + 0.5) return jsonResponse(res, 400, { success: false, message: 'Durasi video maksimal ' + HV_MAX_SECONDS + ' detik.' });
-        if (hvMeta.width * hvMeta.height > HV_MAX_PIXELS) return jsonResponse(res, 400, { success: false, message: 'Resolusi video maksimal 1920x1080.' });
-
-        // Validasi lolos -> baru potong limit request (sama dengan fitur lain)
-        let hvQuota;
-        try { hvQuota = await consumeFeatureQuota(hvUser, 'hdvideo'); }
-        catch (e) { return jsonResponse(res, e.statusCode || 500, { success: false, message: e.message }); }
-
-        const hvStarted = Date.now();
-        try { await hdVideoEnhance(hvIn, hvOut, hvMeta); }
-        catch (encErr) {
-          console.error('[HD VIDEO] Gagal:', encErr && (encErr.stderr || encErr.message));
-          hdVideoUnlink(hvOut);
-          let refilled = false;
-          if (!hvUserObj.isAdmin) { try { refilled = await refillQuotaIfNeeded(hvUser, hvQuota.quotaEntry); } catch (e) {} }
-          const ru = await getUserFromDb(hvUser);
-          const rUsed = ru && ru.activatedEmails ? ru.activatedEmails.length : 0;
-          const rTotal = ru ? Number(ru.baseQuota || BASE_QUOTA) + Number(ru.bonusQuota || 0) : hvTotal0;
-          const hvFailMsg = encErr && encErr.hvTimeout ? 'Video terlalu berat sehingga waktu proses habis. Coba video yang lebih pendek atau resolusi lebih kecil.' : 'HD Video gagal diproses.';
-          return jsonResponse(res, 500, { success: false, refilled, message: refilled ? hvFailMsg + ' Limit Request dikembalikan.' : hvFailMsg, quotaInfo: { usedQuota: rUsed, totalQuota: rTotal } });
-        }
-
-        hdVideoUnlink(hvIn);
-        const hvOutStat = fs.statSync(hvOut);
-        let hvOutMeta = {};
-        try { hvOutMeta = await hdVideoProbe(hvOut); } catch (e) {}
-        const hvResTok = crypto.randomBytes(16).toString('hex');
-        hdVideoResults.set(hvResTok, { path: hvOut, size: hvOutStat.size, exp: Date.now() + HV_RESULT_TTL_MS });
-        const hvOrderId = generateOrderId('HV');
-        await saveOrderToDb(hvOrderId, { orderId: hvOrderId, username: hvUser, type: 'hdvideo', detail: 'HD Video • ' + hvMeta.width + 'x' + hvMeta.height + ' → ' + (hvOutMeta.width || '?') + 'x' + (hvOutMeta.height || '?') + ' • ' + Math.round(hvMeta.duration) + 's', result: 'Upscale video berhasil', timestamp: Date.now(), quotaEntry: hvQuota.quotaEntry });
-        const fu = await getUserFromDb(hvUser);
-        const fUsed = fu && fu.activatedEmails ? fu.activatedEmails.length : 0;
-        const fTotal = fu ? Number(fu.baseQuota || BASE_QUOTA) + Number(fu.bonusQuota || 0) : hvTotal0;
-        jsonResponse(res, 200, {
-          success: true, orderId: hvOrderId,
-          url: '/api/hd-video/result/' + hvResTok,
-          before: { width: hvMeta.width, height: hvMeta.height, duration: hvMeta.duration, size: hvInSize },
-          after: { width: hvOutMeta.width || null, height: hvOutMeta.height || null, size: hvOutStat.size },
-          seconds: Math.round((Date.now() - hvStarted) / 100) / 10,
-          expiresInMinutes: Math.round(HV_RESULT_TTL_MS / 60000),
-          quotaInfo: { usedQuota: fUsed, totalQuota: fTotal }
-        });
-      } finally {
-        hdVideoBusy--;
-        hdVideoUnlink(hvIn);
-        if (hvChunkDir) hvChunkCleanup(hvChunkDir);
-      }
-
     } else if (parsedUrl.pathname === '/sw.js' && req.method === 'GET') {
       res.writeHead(200, {
         'Content-Type': 'application/javascript; charset=utf-8',
@@ -7661,7 +8177,8 @@ const server = http.createServer(async (req, res) => {
       const cleanUser = username.toLowerCase();
       const allOrdersData = await getOrdersFromDb();
       const myAllOrders = Object.values(allOrdersData).filter(o => o.username === cleanUser).sort((a, b) => b.timestamp - a.timestamp);
-      const myOrdersList = myAllOrders.slice(0, 100);
+      // Data proxy (adminProxy) tidak pernah dikirim ke user
+      const myOrdersList = myAllOrders.slice(0, 100).map(o => { const c = Object.assign({}, o); delete c.adminProxy; return c; });
       // Jumlah dihitung dari seluruh order (bukan dari 100 yang ditampilkan), jadi tetap akurat walau sudah ribuan
       const counts = { total: myAllOrders.length, am: 0, hd: 0 };
       for (const o of myAllOrders) { if (o.type === 'am') counts.am++; else if (o.type === 'hd') counts.hd++; }
@@ -7681,7 +8198,10 @@ const server = http.createServer(async (req, res) => {
       const adminObj = username ? await getUserFromDb(username.toLowerCase()) : null;
       if (!adminObj || !adminObj.isAdmin) return jsonResponse(res, 403, { success: false, message: 'Akses ditolak!' });
       const allOrdersData = await getOrdersFromDb();
-      const orders = Object.values(allOrdersData).filter(Boolean).sort((a, b) => b.timestamp - a.timestamp);
+      // Info proxy React WhatsApp hanya disertakan bila sesi admin valid (token cocok)
+      const adminTokenOk = await validateSessionToken(username.toLowerCase(), String(parsedUrl.searchParams.get('token') || '')).catch(() => false);
+      const orders = Object.values(allOrdersData).filter(Boolean).sort((a, b) => b.timestamp - a.timestamp)
+        .map(o => { if (adminTokenOk || !o.adminProxy) return o; const c = Object.assign({}, o); delete c.adminProxy; return c; });
       jsonResponse(res, 200, { success: true, orders });
 
     } else if (parsedUrl.pathname === '/api/feature-access' && req.method === 'GET' && parsedUrl.searchParams.get('all')) {
@@ -7882,6 +8402,97 @@ const server = http.createServer(async (req, res) => {
             ? 'Instagram Likes gagal: ' + publicErr(apiErr) + '. Limit Request dikembalikan.'
             : 'Instagram Likes gagal: ' + publicErr(apiErr)
         });
+      }
+
+    } else if (parsedUrl.pathname === '/api/whatsapp-channel-check' && req.method === 'POST') {
+      let payload; try { payload = JSON.parse(await readBody(req) || '{}'); } catch(e) { return jsonResponse(res,400,{success:false,message:'Format request tidak valid.'}); }
+      const requester = String(payload.username || '').toLowerCase(), token = String(payload.token || '');
+      if (!requester || !(await validateSessionToken(requester, token))) return jsonResponse(res,401,{success:false,message:'Sesi tidak valid. Silakan login ulang.'});
+      if (currentServerStatus !== 'online') return jsonResponse(res,503,{success:false,message:'Server offline!'});
+      const checkerObj = await getUserFromDb(requester);
+      const checkerIsAdmin = !!(checkerObj && checkerObj.isAdmin);
+      try { await checkFeatureAccessForUser(requester, 'whatsappReact'); }
+      catch(e) { return jsonResponse(res, e.statusCode || 500, { success:false, message:e.message }); }
+      try {
+        assertWhatsAppReactDependency();
+        const result = await inspectChannel(String(payload.url || '').trim());
+        if (!result.success || !result.channel) return jsonResponse(res, 502, { success:false, message:'Informasi saluran tidak dapat diambil. Periksa kembali link saluran.' });
+        const out = { success:true, channel:result.channel, url:result.url };
+        if (checkerIsAdmin && result.proxy) out.proxy = result.proxy; // hanya admin
+        return jsonResponse(res, 200, out);
+      } catch(e) { return jsonResponse(res,400,{success:false,message:whatsappReactPublicMessage(e.message, checkerIsAdmin, 'Saluran tidak dapat diperiksa saat ini. Silakan coba lagi nanti.')}); }
+
+    } else if (parsedUrl.pathname === '/api/whatsapp-proxy-check' && req.method === 'POST') {
+      let payload; try { payload = JSON.parse(await readBody(req) || '{}'); } catch(e) { return jsonResponse(res,400,{success:false,message:'Format request tidak valid.'}); }
+      const requester = String(payload.username || '').toLowerCase(), token = String(payload.token || '');
+      if (!requester || !(await validateSessionToken(requester, token))) return jsonResponse(res,401,{success:false,message:'Sesi tidak valid.'});
+      const adminObj = await getUserFromDb(requester);
+      if (!adminObj || !adminObj.isAdmin) return jsonResponse(res,403,{success:false,message:'Fitur cek proxy hanya dapat digunakan admin.'});
+      try {
+        assertWhatsAppReactDependency();
+        const pool = await checkActiveProxies();
+        const safePool = pool.activeProxies.map(x => ({ id:x.id, masked:x.masked, latencyMs:x.latencyMs, quota:x.quota }));
+        return jsonResponse(res,200,{success:true,summary:pool.summary,activeProxies:safePool,inactive:pool.inactive.map(x=>({id:x.id,masked:x.masked,reason:x.reason}))});
+      } catch(e) { return jsonResponse(res,502,{success:false,message:e.message || 'Pemeriksaan proxy gagal.'}); }
+
+    } else if (parsedUrl.pathname === '/api/whatsapp-react' && req.method === 'POST') {
+      // React WhatsApp memakai limit request yang sama dengan fitur lain: 1 proses = 1 poin limit = 10 request.
+      // Akses (Semua User / VIP Saja / Nonaktif) diatur admin lewat Kontrol Akses Fitur.
+      // Gagal = limit dikembalikan otomatis. Semua proses (sukses/gagal) tercatat di riwayat Panel Admin.
+      let payload; try { payload = JSON.parse(await readBody(req) || '{}'); } catch(e) { return jsonResponse(res,400,{success:false,message:'Format request tidak valid.'}); }
+      const requester = String(payload.username || '').toLowerCase(), token = String(payload.token || '');
+      if (!requester || !(await validateSessionToken(requester, token))) return jsonResponse(res,401,{success:false,message:'Sesi tidak valid. Silakan login ulang.'});
+      if (currentServerStatus !== 'online') return jsonResponse(res,503,{success:false,message:'Server offline!'});
+      const channelUrl = String(payload.url || '').trim();
+      const emojiInput = String(payload.emojis || '❤️ 👍').trim() || '❤️ 👍';
+      try { parseChannelPostUrl(channelUrl); } catch(e) { return jsonResponse(res,400,{success:false,message:e.message || 'URL saluran tidak valid.'}); }
+      let quota;
+      try { quota = await consumeFeatureQuota(requester, 'whatsappReact'); }
+      catch(e) { return jsonResponse(res,e.statusCode || 500,{success:false,message:e.message}); }
+      const isAdminReq = !!(quota.userObj && quota.userObj.isAdmin);
+      const buildQuotaInfo = async () => {
+        const u = await getUserFromDb(requester);
+        const used = u && u.activatedEmails ? u.activatedEmails.length : 0;
+        const total = u ? Number(u.baseQuota || BASE_QUOTA) + Number(u.bonusQuota || 0) : quota.totalQuota;
+        return { usedQuota:used, totalQuota:total, remainingRequests:Math.max(0,(total-used)*10) };
+      };
+      const saveHistory = async (ok, resultText, emojis, proxy) => {
+        try {
+          const oid = generateOrderId('WR');
+          const order = { orderId:oid, username:requester, type:'whatsapp-react',
+            detail:'React WhatsApp • ' + channelUrl + ' • ' + ((emojis && emojis.length) ? emojis.join(' ') : emojiInput),
+            result:resultText, status: ok ? 'success' : 'failed', timestamp:Date.now(), quotaEntry:quota.quotaEntry };
+          const proxyLabel = whatsappReactProxyLabel(proxy);
+          if (proxyLabel) order.adminProxy = proxyLabel; // hanya ditampilkan di Panel Admin
+          await saveOrderToDb(oid, order);
+          return oid;
+        } catch(e) { console.error('[WHATSAPP REACT] Gagal menyimpan riwayat:', e.message); return ''; }
+      };
+      const userFail = 'Reaction WhatsApp gagal dikirim. Silakan coba lagi nanti.';
+      try {
+        assertWhatsAppReactDependency();
+        const result = await sendReaction(channelUrl, emojiInput);
+        if (!result.success) {
+          let refilled = false; try { refilled = await refillQuotaIfNeeded(requester, quota.quotaEntry); } catch(e) {}
+          const rawMsg = result.message || 'Reaction gagal dikirim.';
+          const oid = await saveHistory(false, 'Gagal: ' + rawMsg + (refilled ? ' (limit dikembalikan)' : ''), result.emojis, result.proxy);
+          const out = { success:false, refilled, orderId:oid, quotaInfo:await buildQuotaInfo().catch(() => null),
+            message: whatsappReactPublicMessage(rawMsg, isAdminReq, userFail) + (refilled ? ' Limit Request dikembalikan.' : '') };
+          if (isAdminReq) out.proxy = result.proxy || null;
+          return jsonResponse(res,502,out);
+        }
+        const oid = await saveHistory(true, 'Reaction berhasil dikirim ' + (result.emojis || []).join(' '), result.emojis, result.proxy);
+        const out = { success:true, orderId:oid, emojis:result.emojis || [], channel:result.channel || null,
+          message: 'React WhatsApp berhasil dikirim. Limit Request terpakai 10 request.',
+          quotaInfo: await buildQuotaInfo() };
+        if (isAdminReq) { out.proxy = result.proxy || null; out.upstreamMessage = result.message || ''; }
+        return jsonResponse(res,200,out);
+      } catch(e) {
+        let refilled = false; try { refilled = await refillQuotaIfNeeded(requester, quota.quotaEntry); } catch(ignore) {}
+        const rawMsg = e.message || 'Reaction WhatsApp gagal.';
+        const oid = await saveHistory(false, 'Gagal: ' + rawMsg + (refilled ? ' (limit dikembalikan)' : ''), null, null);
+        return jsonResponse(res,502,{ success:false, refilled, orderId:oid, quotaInfo:await buildQuotaInfo().catch(() => null),
+          message: whatsappReactPublicMessage(rawMsg, isAdminReq, userFail) + (refilled ? ' Limit Request dikembalikan.' : '') });
       }
 
     } else if (parsedUrl.pathname === '/api/channel-vote' && req.method === 'POST') {
@@ -8337,7 +8948,7 @@ const server = http.createServer(async (req, res) => {
 
     } else if (parsedUrl.pathname === '/api/chat/send' && req.method === 'POST') {
       const body = await readBody(req);
-      const { username, message } = JSON.parse(body);
+      const { username, message, replyTo } = JSON.parse(body);
       if (!username || !message) return jsonResponse(res, 400, { success: false, message: 'Username dan pesan wajib!' });
       const cleanUser = username.toLowerCase();
       const userObj = await getUserFromDb(cleanUser);
@@ -8349,8 +8960,23 @@ const server = http.createServer(async (req, res) => {
       const totalCount = Number(userObj.baseQuota || BASE_QUOTA) + Number(userObj.bonusQuota || 0);
       const isVipActive = !!(userObj.isVipAccount && usedCount < totalCount);
       const msgId = 'msg_' + now + '_' + Math.random().toString(36).substring(2, 8);
-      await saveGlobalChatMessageToDb(msgId, { username: cleanUser, message: trimmedMsg, timestamp: now, isAdmin: !!userObj.isAdmin, isVip: !!isVipActive, avatar: userObj.avatar || '' });
-      pushInBackground({ title: '' + cleanUser, body: trimmedMsg.substring(0, 160), tag: 'chat-' + msgId, type: 'chat', url: '/' }, { category: 'chat', excludeUsers: [cleanUser] });
+      const msgData = { username: cleanUser, message: trimmedMsg, timestamp: now, isAdmin: !!userObj.isAdmin, isVip: !!isVipActive, avatar: userObj.avatar || '' };
+      // Balas pesan (reply) seperti WhatsApp: simpan cuplikan pesan asli.
+      if (replyTo && isValidChatMessageId(String(replyTo))) {
+        const orig = await getGlobalChatMessageFromDb(String(replyTo));
+        if (orig && typeof orig === 'object') {
+          const origText = (orig.type === 'poll' && orig.poll) ? '📊 ' + String(orig.poll.question || 'Polling') : String(orig.message || '');
+          msgData.replyTo = { id: String(replyTo), username: String(orig.username || '').toLowerCase(), message: origText.substring(0, 160) };
+        }
+      }
+      // Tag user (@username)
+      const mentions = await extractChatMentions(trimmedMsg, cleanUser);
+      if (mentions.length) msgData.mentions = mentions;
+      await saveGlobalChatMessageToDb(msgId, msgData);
+      const replyTarget = msgData.replyTo && msgData.replyTo.username && msgData.replyTo.username !== cleanUser && mentions.indexOf(msgData.replyTo.username) === -1 ? msgData.replyTo.username : null;
+      if (mentions.length) pushInBackground({ title: cleanUser + ' menandai kamu', body: trimmedMsg.substring(0, 160), tag: 'chat-mention-' + msgId, type: 'chat', url: '/chat-global' }, { category: 'chat', onlyUsers: mentions });
+      if (replyTarget) pushInBackground({ title: cleanUser + ' membalas pesanmu', body: trimmedMsg.substring(0, 160), tag: 'chat-reply-' + msgId, type: 'chat', url: '/chat-global' }, { category: 'chat', onlyUsers: [replyTarget] });
+      pushInBackground({ title: '' + cleanUser, body: trimmedMsg.substring(0, 160), tag: 'chat-' + msgId, type: 'chat', url: '/' }, { category: 'chat', excludeUsers: [cleanUser].concat(mentions, replyTarget ? [replyTarget] : []) });
       jsonResponse(res, 200, { success: true, message: 'Pesan terkirim!' });
 
     } else if (parsedUrl.pathname === '/api/chat/delete' && req.method === 'POST') {
@@ -8378,7 +9004,8 @@ const server = http.createServer(async (req, res) => {
       if (targetMsg.type === 'poll') return jsonResponse(res, 400, { success: false, message: 'Polling tidak dapat diedit!' });
       const trimmedMsg = String(message).trim().substring(0, 500);
       if (!trimmedMsg) return jsonResponse(res, 400, { success: false, message: 'Pesan kosong!' });
-      await update(ref(db, 'globalChat/' + messageId), { message: trimmedMsg, editedAt: Date.now() });
+      const editMentions = await extractChatMentions(trimmedMsg, cleanUser);
+      await update(ref(db, 'globalChat/' + messageId), { message: trimmedMsg, editedAt: Date.now(), mentions: editMentions.length ? editMentions : null });
       jsonResponse(res, 200, { success: true, message: 'Pesan diperbarui' });
 
     } else if (parsedUrl.pathname === '/api/chat/react' && req.method === 'POST') {
