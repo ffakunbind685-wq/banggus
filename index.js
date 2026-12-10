@@ -835,15 +835,15 @@ async function saveOrderToDb(id, data) { await set(ref(db, `orders/${id}`), data
 // Setiap request fitur dari user dicatat otomatis ke database (requestLogs) dan tampil di Panel Admin.
 // Yang dicatat: username, fitur, ringkasan singkat, kode status, waktu. Password, token sesi, isi chat,
 // isi prompt AI, link magic link/verifikasi dan kode redeem TIDAK pernah disimpan.
-const REQUEST_LOG_MAX_AGE = 30 * 24 * 60 * 60 * 1000; // riwayat lebih dari 30 hari dibersihkan otomatis
+const REQUEST_LOG_MAX_AGE = 0; // 0 = riwayat disimpan selamanya (tanpa batas). Isi angka milidetik jika ingin pembersihan otomatis.
 const REQUEST_LOG_RULES = [
-  { path: '/api/magiclink',               method: 'POST', type: 'am',        label: 'Alight Motion • Kirim magic link', detail: (b) => b.email },
+  { path: '/api/magiclink',               method: 'POST', type: 'am', orderType: 'am',        label: 'Alight Motion • Kirim magic link', detail: (b) => b.email },
   { path: '/api/verif',                   method: 'POST', type: 'am',        label: 'Alight Motion • Verifikasi',       detail: (b) => b.email },
-  { path: '/api/hd/upscale',              method: 'POST', type: 'hd',        label: 'HD Foto' },
-  { path: '/api/hd-video',                method: 'POST', type: 'hdvideo',   label: 'HD Video' },
-  { path: '/api/capcut-pro',              method: 'GET',  type: 'capcut',    label: 'CapCut Pro' },
-  { path: '/api/instagram-likes',         method: 'POST', type: 'iglikes',   label: 'Instagram Likes',  detail: (b) => [b.postUrl, b.quantity ? ('x' + b.quantity) : ''].filter(Boolean).join(' ') },
-  { path: '/api/channel-vote',            method: 'POST', type: 'vote',      label: 'Vote Saluran',     detail: (b) => [b.url, b.count ? ('x' + b.count) : ''].filter(Boolean).join(' ') },
+  { path: '/api/hd/upscale',              method: 'POST', type: 'hd', orderType: 'hd',        label: 'HD Foto' },
+  { path: '/api/hd-video',                method: 'POST', type: 'hdvideo', orderType: 'hdvideo',   label: 'HD Video' },
+  { path: '/api/capcut-pro',              method: 'GET',  type: 'capcut', orderType: 'capcut',    label: 'CapCut Pro' },
+  { path: '/api/instagram-likes',         method: 'POST', type: 'iglikes', orderType: 'instagram-likes',   label: 'Instagram Likes',  detail: (b) => [b.postUrl, b.quantity ? ('x' + b.quantity) : ''].filter(Boolean).join(' ') },
+  { path: '/api/channel-vote',            method: 'POST', type: 'vote', orderType: 'channel-vote',      label: 'Vote Saluran',     detail: (b) => [b.url, b.count ? ('x' + b.count) : ''].filter(Boolean).join(' ') },
   { path: '/api/netflix/generate',        method: 'POST', type: 'netflix',   label: 'Netflix Premium • Generate' },
   { path: '/api/banggus-ai/chat',         method: 'POST', type: 'ai',        label: 'Banggus AI', detail: (b) => 'model ' + String(b.model || '-').slice(0, 40) + ' • ' + String(b.message || '').length + ' karakter' + (b.image ? ' • foto' : '') + (b.file ? ' • file' : '') },
   { path: '/api/redeem',                  method: 'POST', type: 'redeem',    label: 'Tukar kode redeem' },
@@ -866,12 +866,15 @@ async function saveRequestLogToDb(entry) {
 }
 
 async function getRequestLogsFromDb(limit) {
-  const snap = await get(query(ref(db, 'requestLogs'), orderByKey(), limitToLast(Math.max(1, Math.min(2000, Number(limit) || 500)))));
+  // Tanpa limit = ambil seluruh riwayat yang tersimpan
+  const n = Number(limit) || 0;
+  const snap = await get(n > 0 ? query(ref(db, 'requestLogs'), orderByKey(), limitToLast(n)) : ref(db, 'requestLogs'));
   return snap.exists() ? Object.values(snap.val()).filter(Boolean).sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0)) : [];
 }
 
 let requestLogLastPrune = 0;
 async function pruneOldRequestLogs() {
+  if (!REQUEST_LOG_MAX_AGE) return; // pembersihan otomatis dimatikan
   const now = Date.now();
   if (now - requestLogLastPrune < 6 * 60 * 60 * 1000) return; // maksimal sekali tiap 6 jam
   requestLogLastPrune = now;
@@ -899,7 +902,7 @@ function trackUserRequest(req, res, parsedUrl) {
         try { detail = rule.detail ? cleanLogText(rule.detail(body), 160) : ''; } catch (e) { detail = ''; }
         const code = res.statusCode || 0;
         await saveRequestLogToDb({
-          username, type: rule.type, label: rule.label, detail,
+          username, type: rule.type, orderType: rule.orderType || '', label: rule.label, detail,
           method: req.method, path: parsedUrl.pathname, status: code,
           ok: code >= 200 && code < 400, timestamp: Date.now()
         });
@@ -3651,38 +3654,23 @@ const htmlTemplate = `<!DOCTYPE html>
       </div>
       <div style="padding:11px; background:linear-gradient(135deg,var(--info-soft),var(--accent-soft)); border:1px solid rgba(96,165,250,0.3); border-radius:9px;">
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:9px;">
-          <div class="section-head" style="color:var(--info); margin:0;">Riwayat Request User</div>
-          <button onclick="loadAdminRequestLogs(true)" class="btn btn-ghost btn-xs">Refresh</button>
-        </div>
-        <div style="display:flex; flex-wrap:wrap; gap:5px; margin-bottom:7px;">
-          <button onclick="setAdminReqLogFilter('all')" data-rfilter="all" class="admin-reqlog-filter btn btn-xs" style="background:var(--info); color:#07202f;">Semua</button>
-          <button onclick="setAdminReqLogFilter('am')" data-rfilter="am" class="admin-reqlog-filter btn btn-ghost btn-xs">AM</button>
-          <button onclick="setAdminReqLogFilter('hd')" data-rfilter="hd" class="admin-reqlog-filter btn btn-ghost btn-xs">HD Foto</button>
-          <button onclick="setAdminReqLogFilter('hdvideo')" data-rfilter="hdvideo" class="admin-reqlog-filter btn btn-ghost btn-xs">HD Video</button>
-          <button onclick="setAdminReqLogFilter('netflix')" data-rfilter="netflix" class="admin-reqlog-filter btn btn-ghost btn-xs">Netflix</button>
-          <button onclick="setAdminReqLogFilter('ai')" data-rfilter="ai" class="admin-reqlog-filter btn btn-ghost btn-xs">AI</button>
-          <button onclick="setAdminReqLogFilter('other')" data-rfilter="other" class="admin-reqlog-filter btn btn-ghost btn-xs">Lainnya</button>
-        </div>
-        <input type="text" id="admin-reqlog-search" oninput="renderAdminRequestLogs()" placeholder="Cari username / fitur..." class="inp mono" style="margin-bottom:7px;">
-        <div id="admin-reqlog-list" style="display:flex; flex-direction:column; gap:6px; max-height:300px; overflow-y:auto; overscroll-behavior:contain; -webkit-overflow-scrolling:touch; font-size:11px;">
-          <p style="font-size:11px; color:var(--text-2); text-align:center; padding:6px; font-style:italic;">Klik Refresh...</p>
-        </div>
-        <div style="font-size:9px; color:var(--text-2); margin-top:6px;">Disimpan 30 hari. Password, token, isi chat, dan link verifikasi tidak dicatat.</div>
-      </div>
-      <div style="padding:11px; background:linear-gradient(135deg,var(--info-soft),var(--accent-soft)); border:1px solid rgba(96,165,250,0.3); border-radius:9px;">
-        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:9px;">
-          <div class="section-head" style="color:var(--info); margin:0;">Semua Orderan</div>
-          <button onclick="loadAdminOrders()" class="btn btn-ghost btn-xs">Refresh</button>
+          <div class="section-head" style="color:var(--info); margin:0;">Semua Orderan &amp; Riwayat Request</div>
+          <button onclick="loadAdminOrders(true)" class="btn btn-ghost btn-xs">Refresh</button>
         </div>
         <div style="display:flex; flex-wrap:wrap; gap:5px; margin-bottom:7px;">
           <button onclick="setAdminOrderFilter('all')" data-afilter="all" class="admin-order-filter btn btn-xs" style="background:var(--info); color:#07202f;">Semua</button>
           <button onclick="setAdminOrderFilter('am')" data-afilter="am" class="admin-order-filter btn btn-ghost btn-xs">AM</button>
-          <button onclick="setAdminOrderFilter('hd')" data-afilter="hd" class="admin-order-filter btn btn-ghost btn-xs">HD</button>
+          <button onclick="setAdminOrderFilter('hd')" data-afilter="hd" class="admin-order-filter btn btn-ghost btn-xs">HD Foto</button>
+          <button onclick="setAdminOrderFilter('hdvideo')" data-afilter="hdvideo" class="admin-order-filter btn btn-ghost btn-xs">HD Video</button>
+          <button onclick="setAdminOrderFilter('netflix')" data-afilter="netflix" class="admin-order-filter btn btn-ghost btn-xs">Netflix</button>
+          <button onclick="setAdminOrderFilter('ai')" data-afilter="ai" class="admin-order-filter btn btn-ghost btn-xs">AI</button>
+          <button onclick="setAdminOrderFilter('other')" data-afilter="other" class="admin-order-filter btn btn-ghost btn-xs">Lainnya</button>
         </div>
-        <input type="text" id="admin-order-search" oninput="renderAdminOrders()" placeholder="Cari..." class="inp mono" style="margin-bottom:7px;">
-        <div id="admin-orders-list" style="display:flex; flex-direction:column; gap:6px; max-height:250px; overflow-y:auto; font-size:11px;">
+        <input type="text" id="admin-order-search" oninput="adminOrdersShown=100;renderAdminOrders()" placeholder="Cari username / fitur / ID..." class="inp mono" style="margin-bottom:7px;">
+        <div id="admin-orders-list" style="display:flex; flex-direction:column; gap:6px; max-height:300px; overflow-y:auto; overscroll-behavior:contain; -webkit-overflow-scrolling:touch; font-size:11px;">
           <p style="font-size:11px; color:var(--text-2); text-align:center; padding:6px; font-style:italic;">Klik Refresh...</p>
         </div>
+        <div style="font-size:9px; color:var(--text-2); margin-top:6px;">Seluruh riwayat disimpan tanpa batas jumlah. Password, token, isi chat, dan link verifikasi tidak dicatat.</div>
       </div>
       <div style="padding:11px; background:linear-gradient(135deg,var(--warn-soft),var(--accent-soft)); border:1px solid rgba(251,191,36,0.3); border-radius:9px;">
         <div class="section-head" style="color:var(--warn); margin-top:0;">Kelola Layanan VIP</div>
@@ -3867,7 +3855,7 @@ let myOrdersCounts = null;
 let allOrders = [];
 let currentAdminOrderFilter = 'all';
 let adminRequestLogs = [];
-let currentAdminReqLogFilter = 'all';
+let adminOrdersShown = 100;
 let serverOnline = true;
 let onlineUsersCount = 0;
 let onlineHeartbeatInterval = null;
@@ -4219,7 +4207,7 @@ function switchView(viewName) {
   else if (viewName === 'admin') {
     if (!isAdminUser) return showToast('Akses ditolak!', 'error');
     document.getElementById('section-admin').classList.remove('hide');
-    loadAdminRedeems(); loadAdminAnnouncements(); loadAdminVipList(); loadAllUsers(); loadVipAccounts(); loadAdminFeatureRequests(); loadAdminVipShop(); loadAdminTransactions(); loadAdminOrders(); loadAdminRequestLogs(); loadAdminFeatureAccess(); adminLoadNetflixStock();
+    loadAdminRedeems(); loadAdminAnnouncements(); loadAdminVipList(); loadAllUsers(); loadVipAccounts(); loadAdminFeatureRequests(); loadAdminVipShop(); loadAdminTransactions(); loadAdminOrders(); loadAdminFeatureAccess(); adminLoadNetflixStock();
   }
   else if (viewName === 'analytics') {
     if (!isAdminUser) return showToast('Akses ditolak!', 'error');
@@ -4652,11 +4640,18 @@ async function loadAdminOrders(force = false) {
   }
   const container = document.getElementById('admin-orders-list');
   if (container) container.innerHTML = '<p style="font-size:11px; color:var(--text-2); text-align:center; padding:8px;">Memuat...</p>';
+  const authQ = 'username=' + encodeURIComponent(loggedInUsername) + '&token=' + encodeURIComponent(localStorage.getItem('authToken') || '');
   try {
-    const res = await fetch('/api/admin/orders?username=' + encodeURIComponent(loggedInUsername));
-    const data = await res.json();
-    if (data.success && data.orders) { allOrders = data.orders; lastAdminOrdersFetch = now; setCache('adminOrders', allOrders, CACHE_DURATION.adminOrders); renderAdminOrders(); }
-    else if (container) container.innerHTML = '<p style="font-size:11px; color:var(--text-2); text-align:center; padding:8px;">Belum ada</p>';
+    // Orderan dan riwayat request diambil bersamaan lalu ditampilkan dalam satu daftar
+    const [ordersData, logsData] = await Promise.all([
+      fetch('/api/admin/orders?username=' + encodeURIComponent(loggedInUsername)).then(r => r.json()).catch(() => null),
+      fetch('/api/admin/request-logs?' + authQ).then(r => r.json()).catch(() => null)
+    ]);
+    allOrders = (ordersData && ordersData.success && ordersData.orders) ? ordersData.orders : [];
+    adminRequestLogs = (logsData && logsData.success && logsData.logs) ? logsData.logs : [];
+    lastAdminOrdersFetch = now; setCache('adminOrders', allOrders, CACHE_DURATION.adminOrders);
+    adminOrdersShown = 100;
+    renderAdminOrders();
   } catch(e) {
     if (container) container.innerHTML = '<p style="font-size:11px; color:var(--err); text-align:center; padding:8px;">Gagal</p>';
   }
@@ -4664,6 +4659,7 @@ async function loadAdminOrders(force = false) {
 
 function setAdminOrderFilter(filter) {
   currentAdminOrderFilter = filter;
+  adminOrdersShown = 100;
   document.querySelectorAll('.admin-order-filter').forEach(btn => {
     const isActive = btn.dataset.afilter === filter;
     btn.style.background = isActive ? 'var(--info)' : '';
@@ -4672,75 +4668,67 @@ function setAdminOrderFilter(filter) {
   renderAdminOrders();
 }
 
+const ADMIN_ORDER_LABELS = { 'am': 'Alight Motion', 'hd': 'HD Foto', 'hdvideo': 'HD Video', 'capcut': 'CapCut Pro', 'instagram-likes': 'Instagram Likes', 'channel-vote': 'Vote Saluran' };
+
+// Gabungkan orderan + riwayat request jadi satu daftar. Request sukses yang sudah punya orderan
+// (user sama, jenis sama, selisih waktu < 2 menit) ditampilkan sekali saja lengkap dengan ID order-nya.
+function buildAdminActivityList() {
+  const used = new Set();
+  const items = [];
+  const orders = (allOrders || []).filter(o => o);
+  (adminRequestLogs || []).forEach(l => {
+    let match = null;
+    if (l.ok && l.orderType) {
+      match = orders.find(o => !used.has(o.orderId) && o.username === l.username && o.type === l.orderType && Math.abs((o.timestamp || 0) - (l.timestamp || 0)) < 120000);
+      if (match) used.add(match.orderId);
+    }
+    items.push({
+      ts: l.timestamp || 0, username: l.username || '-', group: l.type,
+      label: l.label || l.path || '-', detail: (match && match.detail) || l.detail || '',
+      orderId: match ? match.orderId : '', status: l.status, ok: !!l.ok, hasStatus: true
+    });
+  });
+  orders.forEach(o => {
+    if (used.has(o.orderId)) return;
+    items.push({
+      ts: o.timestamp || 0, username: o.username || '-', group: o.type,
+      label: ADMIN_ORDER_LABELS[o.type] || o.type || 'Order', detail: o.detail || '',
+      orderId: o.orderId || '', status: '', ok: true, hasStatus: false
+    });
+  });
+  return items.sort((a, b) => b.ts - a.ts);
+}
+
 function renderAdminOrders() {
   const container = document.getElementById('admin-orders-list');
   if (!container) return;
+  const mainGroups = ['am', 'hd', 'hdvideo', 'netflix', 'ai'];
   const search = (document.getElementById('admin-order-search')?.value || '').toLowerCase().trim();
-  let filtered = allOrders;
-  if (currentAdminOrderFilter !== 'all') filtered = filtered.filter(o => o.type === currentAdminOrderFilter);
-  if (search) filtered = filtered.filter(o => (o.orderId||'').toLowerCase().includes(search) || (o.username||'').toLowerCase().includes(search) || (o.detail||'').toLowerCase().includes(search));
+  let filtered = buildAdminActivityList();
+  if (currentAdminOrderFilter === 'other') filtered = filtered.filter(i => mainGroups.indexOf(i.group) === -1);
+  else if (currentAdminOrderFilter !== 'all') filtered = filtered.filter(i => i.group === currentAdminOrderFilter);
+  if (search) filtered = filtered.filter(i => (i.orderId||'').toLowerCase().includes(search) || (i.username||'').toLowerCase().includes(search) || (i.detail||'').toLowerCase().includes(search) || (i.label||'').toLowerCase().includes(search));
   if (filtered.length === 0) { container.innerHTML = '<p style="font-size:11px; color:var(--text-2); text-align:center; padding:8px;">Tidak ada</p>'; return; }
-  container.innerHTML = filtered.slice(0, 100).map(o => {
-        const timeStr = new Date(o.timestamp).toLocaleString('id-ID', { day:'2-digit', month:'short', hour:'2-digit', minute:'2-digit' });
+  const total = filtered.length;
+  container.innerHTML = filtered.slice(0, adminOrdersShown).map(i => {
+    const timeStr = new Date(i.ts).toLocaleString('id-ID', { day:'2-digit', month:'short', hour:'2-digit', minute:'2-digit' });
+    const badge = i.hasStatus ? '<div class="mono" style="font-size:9.5px; font-weight:700; flex-shrink:0; color:' + (i.ok ? 'var(--ok, #34d399)' : 'var(--err)') + ';">' + (i.ok ? 'OK ' : 'GAGAL ') + escapeHtml(String(i.status || '')) + '</div>' : '';
     return '<div style="padding:8px 10px; background:var(--bg-0); border:1px solid var(--line-2); border-radius:7px;">' +
-      '<div style="display:flex; justify-content:space-between; align-items:flex-start; margin-bottom:4px;">' +
-        '<div style="flex:1; min-width:0;"><div class="mono" style="font-size:10px; font-weight:700; color:var(--info);">' + escapeHtml(o.orderId) + '</div><div style="font-size:9px; color:var(--text-2);">oleh <strong style="color:var(--text-0);">' + escapeHtml(o.username) + '</strong></div></div>' +
+      '<div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px; margin-bottom:4px;">' +
+        '<div style="flex:1; min-width:0;">' +
+          (i.orderId ? '<div class="mono" style="font-size:10px; font-weight:700; color:var(--info);">' + escapeHtml(i.orderId) + '</div>' : '') +
+          '<div style="font-size:9px; color:var(--text-2);">oleh <strong style="color:var(--text-0);">' + escapeHtml(i.username) + '</strong> • ' + escapeHtml(i.label) + '</div>' +
+        '</div>' + badge +
       '</div>' +
-      '<div class="mono" style="font-size:10px; color:var(--text-1); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">' + escapeHtml(o.detail || '-') + '</div>' +
+      (i.detail ? '<div class="mono" style="font-size:10px; color:var(--text-1); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">' + escapeHtml(i.detail) + '</div>' : '') +
       '<div style="font-size:8.5px; color:var(--text-2); margin-top:3px;">' + timeStr + '</div>' +
     '</div>';
-  }).join('');
+  }).join('') + (total > adminOrdersShown
+    ? '<button onclick="showMoreAdminOrders()" class="btn btn-ghost btn-xs" style="align-self:center; margin:4px 0;">Muat lebih banyak (' + (total - adminOrdersShown) + ' lagi)</button>'
+    : '<p style="font-size:9.5px; color:var(--text-2); text-align:center; padding:4px;">' + total + ' riwayat ditampilkan</p>');
 }
 
-
-// ====== RIWAYAT REQUEST SEMUA USER (ADMIN) ======
-async function loadAdminRequestLogs(force) {
-  if (!isAdminUser) return;
-  const box = document.getElementById('admin-reqlog-list');
-  if (box) box.innerHTML = '<p style="font-size:11px; color:var(--text-2); text-align:center; padding:8px;">Memuat...</p>';
-  try {
-    const res = await fetch('/api/admin/request-logs?limit=500&username=' + encodeURIComponent(loggedInUsername) + '&token=' + encodeURIComponent(localStorage.getItem('authToken') || ''));
-    const data = await res.json();
-    if (data.success && Array.isArray(data.logs)) { adminRequestLogs = data.logs; renderAdminRequestLogs(); }
-    else if (box) box.innerHTML = '<p style="font-size:11px; color:var(--err); text-align:center; padding:8px;">' + escapeHtml(data.message || 'Gagal memuat') + '</p>';
-  } catch (e) {
-    if (box) box.innerHTML = '<p style="font-size:11px; color:var(--err); text-align:center; padding:8px;">Gagal memuat</p>';
-  }
-}
-
-function setAdminReqLogFilter(filter) {
-  currentAdminReqLogFilter = filter;
-  document.querySelectorAll('.admin-reqlog-filter').forEach(btn => {
-    const active = btn.dataset.rfilter === filter;
-    btn.style.background = active ? 'var(--info)' : '';
-    btn.style.color = active ? '#07202f' : '';
-  });
-  renderAdminRequestLogs();
-}
-
-function renderAdminRequestLogs() {
-  const box = document.getElementById('admin-reqlog-list');
-  if (!box) return;
-  const mainTypes = ['am', 'hd', 'hdvideo', 'netflix', 'ai'];
-  const q = (document.getElementById('admin-reqlog-search')?.value || '').toLowerCase().trim();
-  let list = adminRequestLogs;
-  if (currentAdminReqLogFilter === 'other') list = list.filter(l => mainTypes.indexOf(l.type) === -1);
-  else if (currentAdminReqLogFilter !== 'all') list = list.filter(l => l.type === currentAdminReqLogFilter);
-  if (q) list = list.filter(l => (l.username || '').toLowerCase().includes(q) || (l.label || '').toLowerCase().includes(q) || (l.detail || '').toLowerCase().includes(q));
-  if (!list.length) { box.innerHTML = '<p style="font-size:11px; color:var(--text-2); text-align:center; padding:8px;">Tidak ada</p>'; return; }
-  box.innerHTML = list.slice(0, 300).map(l => {
-    const t = new Date(l.timestamp).toLocaleString('id-ID', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', second: '2-digit' });
-    const color = l.ok ? 'var(--ok, #34d399)' : 'var(--err)';
-    return '<div style="padding:8px 10px; background:var(--bg-0); border:1px solid var(--line-2); border-radius:7px;">' +
-      '<div style="display:flex; justify-content:space-between; gap:8px; margin-bottom:3px;">' +
-        '<div style="min-width:0;"><strong style="color:var(--text-0); font-size:11px;">' + escapeHtml(l.username || '-') + '</strong> <span style="font-size:10px; color:var(--text-2);">• ' + escapeHtml(l.label || l.path || '-') + '</span></div>' +
-        '<div class="mono" style="font-size:9.5px; font-weight:700; color:' + color + '; flex-shrink:0;">' + (l.ok ? 'OK ' : 'GAGAL ') + escapeHtml(String(l.status || '')) + '</div>' +
-      '</div>' +
-      (l.detail ? '<div class="mono" style="font-size:10px; color:var(--text-1); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">' + escapeHtml(l.detail) + '</div>' : '') +
-      '<div style="font-size:8.5px; color:var(--text-2); margin-top:3px;">' + t + '</div>' +
-    '</div>';
-  }).join('');
-}
+function showMoreAdminOrders() { adminOrdersShown += 100; renderAdminOrders(); }
 
 // ====== HD FOTO ======
 let hdSelectedDataUrl = '';
@@ -7685,7 +7673,7 @@ const server = http.createServer(async (req, res) => {
       if (!adminName || !(await validateSessionToken(adminName, adminToken))) return jsonResponse(res, 401, { success: false, message: 'Sesi tidak valid.' });
       const adminUser = await getUserFromDb(adminName);
       if (!adminUser || !adminUser.isAdmin) return jsonResponse(res, 403, { success: false, message: 'Akses ditolak!' });
-      const logs = await getRequestLogsFromDb(parsedUrl.searchParams.get('limit') || 500);
+      const logs = await getRequestLogsFromDb(parsedUrl.searchParams.get('limit') || 0);
       jsonResponse(res, 200, { success: true, logs });
 
     } else if (parsedUrl.pathname === '/api/admin/orders' && req.method === 'GET') {
@@ -7693,7 +7681,7 @@ const server = http.createServer(async (req, res) => {
       const adminObj = username ? await getUserFromDb(username.toLowerCase()) : null;
       if (!adminObj || !adminObj.isAdmin) return jsonResponse(res, 403, { success: false, message: 'Akses ditolak!' });
       const allOrdersData = await getOrdersFromDb();
-      const orders = Object.values(allOrdersData).sort((a, b) => b.timestamp - a.timestamp).slice(0, 500);
+      const orders = Object.values(allOrdersData).filter(Boolean).sort((a, b) => b.timestamp - a.timestamp);
       jsonResponse(res, 200, { success: true, orders });
 
     } else if (parsedUrl.pathname === '/api/feature-access' && req.method === 'GET' && parsedUrl.searchParams.get('all')) {
