@@ -69,6 +69,11 @@ function isAdminPinValid(pin) {
 const BONUS_EXPIRY_MS = Number.MAX_SAFE_INTEGER; // bonus request dari redeem tidak kedaluwarsa
 const BASE_QUOTA = 2;
 
+// ====== BATAS HARIAN REACT WHATSAPP ======
+// Maksimal 2x pemakaian per hari untuk SEMUA user (VIP TIDAK bisa bypass batas ini).
+// Admin panel tetap tanpa batas, mengikuti kebijakan fitur lain. Reset otomatis tiap pukul 00:00 WIB.
+const WHATSAPP_REACT_DAILY_LIMIT = 2;
+
 // ====== FITUR CAPCUT PRO ======
 // API key dapat dipindahkan ke environment variable CAPCUT_API_KEY untuk keamanan.
 const CAPCUT_API_URL = 'https://api.izzxd.my.id/api/tools/capcut-pro';
@@ -237,6 +242,39 @@ async function consumeFeatureQuota(username, featureId) {
     await saveUserToDb(cleanUser, userObj);
   }
   return { userObj, quotaEntry, isVipActive, usedQuota: userObj.activatedEmails ? userObj.activatedEmails.length : usedQuota, totalQuota };
+}
+
+// ====== LIMIT HARIAN REACT WHATSAPP (2x/hari, berlaku juga untuk VIP) ======
+// Tanggal memakai zona WIB (UTC+7) agar reset tepat pukul 00:00 waktu Indonesia.
+function waReactDayKey() {
+  return new Date(Date.now() + 7 * 60 * 60 * 1000).toISOString().slice(0, 10);
+}
+async function getWaReactDailyUsage(username) {
+  const snap = await get(child(ref(db), 'usageDaily/' + username + '/whatsappReact'));
+  const row = snap.exists() ? snap.val() : {};
+  const day = waReactDayKey();
+  if (!row || row.day !== day) return { day, count: 0 };
+  return { day, count: Number(row.count) || 0 };
+}
+async function incWaReactDailyUsage(username) {
+  const refPath = ref(db, 'usageDaily/' + username + '/whatsappReact');
+  const day = waReactDayKey();
+  await runTransaction(refPath, current => {
+    const row = (current && typeof current === 'object') ? current : {};
+    const count = row.day === day ? Number(row.count) || 0 : 0;
+    return { day, count: count + 1 };
+  }, { applyLocally: false });
+  return getWaReactDailyUsage(username);
+}
+async function decWaReactDailyUsage(username) {
+  const refPath = ref(db, 'usageDaily/' + username + '/whatsappReact');
+  const day = waReactDayKey();
+  await runTransaction(refPath, current => {
+    const row = (current && typeof current === 'object') ? current : {};
+    const count = row.day === day ? Number(row.count) || 0 : 0;
+    return { day, count: Math.max(0, count - 1) };
+  }, { applyLocally: false });
+  return getWaReactDailyUsage(username);
 }
 
 
@@ -2486,9 +2524,9 @@ const FEATURE_ROUTES = [
   { id: 'channelVote', name: 'Vote Saluran', path: '/vote-saluran', aliases: ['/vote-channel', '/votesaluran'],
     api: ['/api/channel-vote'] },
   { id: 'whatsappReact', name: 'React WhatsApp', path: '/react-whatsapp', aliases: ['/whatsapp-react', '/react-wa'],
-    api: ['/api/whatsapp-react', '/api/whatsapp-channel-check', '/api/whatsapp-proxy-check'] },
+    api: ['/api/whatsapp-react', '/api/whatsapp-react/daily', '/api/whatsapp-channel-check', '/api/whatsapp-proxy-check'] },
   { id: 'netflixPremium', name: 'Netflix Premium', path: '/netflix-premium', aliases: ['/netflix', '/netflix-token'],
-    api: ['/api/netflix/generate', '/api/netflix/history'] },
+    api: ['/api/netflix/generate', '/api/netflix/history', '/api/netflix/stock'] },
   { id: 'orders', name: 'Orderan Saya', path: '/orderan', aliases: ['/orders', '/order'],
     api: ['/api/orders/my'] },
   { id: 'vipshop', name: 'Beli VIP', path: '/beli-vip', aliases: ['/vip', '/vipshop', '/vip-shop'],
@@ -4136,7 +4174,11 @@ const htmlTemplate = `<!DOCTYPE html>
       <div class="card" style="padding:14px;border-color:rgba(34,197,94,.35);">
         <div class="section-head" style="margin:0;">React WhatsApp</div>
         <div style="margin-top:12px;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--bg-0);font-size:11px;color:var(--text-1);">
-          <b>Limit Request</b> sama dengan semua fitur. Setiap React WhatsApp memakai <b>10 request</b>, otomatis dikembalikan jika gagal. Pemeriksaan saluran tidak mengirim reaction dan tidak memakai limit.
+          <b>Limit Request</b> sama dengan semua fitur. Setiap React WhatsApp memakai <b>10 request</b>, otomatis dikembalikan jika gagal. Pemeriksaan saluran tidak mengirim reaction dan tidak memakai limit. Selain itu, fitur ini dibatasi <b>2x per hari</b> untuk semua user (VIP tetap kena batas yang sama) dan reset otomatis setiap pukul 00:00 WIB.
+        </div>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;padding:9px 11px;border:1px solid var(--line);border-radius:8px;background:var(--bg-0);margin-top:10px;font-size:11px;">
+          <div><div style="font-weight:800;color:var(--text-1);">Pemakaian hari ini</div><div style="font-size:9.5px;color:var(--text-2);margin-top:2px;">Maksimal 2x/hari • semua user termasuk VIP</div></div>
+          <span id="wr-daily-count" class="mono" style="font-weight:800;color:var(--text-1);white-space:nowrap;">—/2</span>
         </div>
         <div style="display:flex;flex-direction:column;gap:8px;margin-top:12px;">
           <div><label class="field-label">URL Postingan Saluran WhatsApp *</label><input type="url" id="wr-url" class="inp" placeholder="https://whatsapp.com/channel/ID/POST" autocomplete="url"></div>
@@ -4158,6 +4200,12 @@ const htmlTemplate = `<!DOCTYPE html>
     <div id="section-netflixPremium" class="hide" style="display:flex;flex-direction:column;gap:10px;">
       <div class="card" style="padding:14px;border-color:rgba(229,9,20,.4);background:linear-gradient(160deg,rgba(229,9,20,.08),var(--bg-1) 42%);">
         <div style="display:flex;align-items:center;gap:10px;"><div style="font-size:30px;font-weight:900;color:#ff6670;letter-spacing:-4px;">N</div><div><div class="section-head" style="margin:0;">Netflix Premium</div><div id="netflix-access-text" style="font-size:10.5px;color:var(--text-2);margin-top:3px;">Memuat akses...</div></div></div>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 12px;border:1px solid rgba(229,9,20,.25);border-radius:10px;background:var(--bg-0);margin-top:12px;">
+          <div>
+            <div style="font-size:11px;font-weight:800;color:var(--text-1);">Stok akun aktif tersedia</div>
+          </div>
+          <div class="mono" style="font-size:12px;color:var(--text-2);white-space:nowrap;"><span id="netflix-stock-count" style="font-weight:800;font-size:13px;">Memuat</span> stok</div>
+        </div>
         <div style="margin-top:12px;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--bg-0);font-size:11px;color:var(--text-1);">Generate link token Netflix dari stok admin. Satu kali generate menggunakan <b>10 request</b> dari limit akun yang sama.</div>
         <button id="btn-netflix-generate" onclick="handleNetflixGenerate()" class="btn" style="width:100%;margin-top:12px;background:linear-gradient(135deg,#e50914,#9f0712);color:#fff;">Generate Netflix Premium</button>
         <div id="netflix-loading" class="hide" style="font-size:11px;color:var(--text-2);text-align:center;padding:10px;">Mengambil token secara acak...</div>
@@ -4783,6 +4831,7 @@ function switchView(viewName) {
   document.querySelectorAll('[data-nav]').forEach(el => { el.classList.toggle('active', el.dataset.nav === viewName); });
   { const dr = document.getElementById('nav-drawer'); if (dr && dr.classList.contains('open')) toggleMenu(); }
   ['terminal-view','section-profile','section-announcement','section-chat','section-admin','section-request','section-vipshop','section-hdfoto','section-orders','section-contact','section-analytics','section-capcutpro','section-instagramLikes','section-channelVote','section-whatsappReact','section-netflixPremium'].forEach(id => { const el = document.getElementById(id); if (el) el.classList.add('hide'); });
+  stopNetflixStockPolling();
   if (viewName === 'generator') document.getElementById('terminal-view').classList.remove('hide');
   else if (viewName === 'orders') { document.getElementById('section-orders').classList.remove('hide'); loadMyOrders(); }
   else if (viewName === 'hdfoto') { document.getElementById('section-hdfoto').classList.remove('hide'); updateHdQuotaDisplay(); }
@@ -4790,7 +4839,7 @@ function switchView(viewName) {
   else if (viewName === 'instagramLikes') { document.getElementById('section-instagramLikes').classList.remove('hide'); loadInstagramLikesAccess(); }
   else if (viewName === 'channelVote') { document.getElementById('section-channelVote').classList.remove('hide'); loadChannelVoteAccess(); }
   else if (viewName === 'whatsappReact') { document.getElementById('section-whatsappReact').classList.remove('hide'); loadWhatsAppReactAccess(); }
-  else if (viewName === 'netflixPremium') { document.getElementById('section-netflixPremium').classList.remove('hide'); loadNetflixAccess(); loadNetflixHistory(); }
+  else if (viewName === 'netflixPremium') { document.getElementById('section-netflixPremium').classList.remove('hide'); loadNetflixAccess(); loadNetflixHistory(); startNetflixStockPolling(); }
   else if (viewName === 'vipshop') {
     document.getElementById('section-vipshop').classList.remove('hide');
     loadVipShopItems(); loadUserTransactions();
@@ -4960,19 +5009,39 @@ async function handleChannelVote() {
 }
 
 // ====== REACT WHATSAPP ======
+let waReactDailyRemaining = null;
+async function loadWhatsAppReactDaily() {
+  const el = document.getElementById('wr-daily-count');
+  if (!el || !loggedInUsername) return;
+  try {
+    const r = await fetch('/api/whatsapp-react/daily?username=' + encodeURIComponent(loggedInUsername) + '&token=' + encodeURIComponent(localStorage.getItem('authToken') || ''));
+    const d = await r.json(); if (!d.success) throw new Error(d.message || 'Gagal memuat');
+    waReactDailyRemaining = d.isAdmin ? null : d.remaining;
+    el.textContent = d.isAdmin ? 'admin • tanpa batas' : (d.usedToday + '/' + d.limit);
+    el.style.color = (!d.isAdmin && d.remaining === 0) ? 'var(--warn)' : 'var(--text-1)';
+  } catch(e) { el.textContent = '—/2'; waReactDailyRemaining = null; }
+}
 async function loadWhatsAppReactAccess() {
   const btn = document.getElementById('btn-wr-send');
   const proxyCard = document.getElementById('wr-admin-proxy-card');
   if (proxyCard) proxyCard.classList.toggle('hide', !isAdminUser);
   if (!btn || !loggedInUsername) return;
+  let accessBlocked = false;
   try {
     const r = await fetch('/api/feature-access?feature=whatsappReact&username=' + encodeURIComponent(loggedInUsername));
     const d = await r.json(); if (!d.success) throw new Error(d.message || 'Gagal memuat akses');
-    btn.disabled = (!d.enabled && !isAdminUser) || (d.vipOnly && !d.isVip && !isAdminUser);
+    accessBlocked = (!d.enabled && !isAdminUser) || (d.vipOnly && !d.isVip && !isAdminUser);
+    btn.disabled = accessBlocked;
     if (!d.enabled && !isAdminUser) btn.textContent = 'Fitur dinonaktifkan';
     else if (d.vipOnly && !d.isVip && !isAdminUser) btn.textContent = 'Khusus VIP';
     else btn.textContent = 'Kirim React';
   } catch (e) { showToast('Gagal memuat akses fitur', 'error'); }
+  await loadWhatsAppReactDaily();
+  // Batas harian 2x/hari (termasuk VIP): tombol dikunci saat jatah hari ini habis.
+  if (!accessBlocked && waReactDailyRemaining === 0) {
+    btn.disabled = true;
+    btn.textContent = 'Limit Harian Habis • 2x/Hari';
+  }
 }
 // Info proxy hanya dikirim server ke admin, jadi user biasa tidak pernah melihatnya.
 function whatsappReactAdminProxyHtml(proxy) {
@@ -5047,6 +5116,30 @@ async function loadNetflixAccess() {
     else if (d.vipOnly && !d.isVip && !isAdminUser) btn.textContent = 'Khusus VIP';
     else btn.textContent = 'Generate Netflix Premium';
   } catch (e) { label.textContent = 'Gagal memuat akses fitur'; }
+  loadNetflixStock();
+}
+// ====== STOK AKUN AKTIF NETFLIX (DIBACA SEMUA USER, REAL-TIME) ======
+let netflixStockTimer = null;
+function formatIdNumber(n) { return String(Math.max(0, Number(n) || 0)).replace(/\B(?=(\d{3})+(?!\d))/g, '.'); }
+async function loadNetflixStock() {
+  const el = document.getElementById('netflix-stock-count');
+  if (!el || !loggedInUsername) return;
+  try {
+    const r = await fetch('/api/netflix/stock?username=' + encodeURIComponent(loggedInUsername) + '&token=' + encodeURIComponent(localStorage.getItem('authToken') || ''));
+    const d = await r.json(); if (!d.success) throw new Error(d.message || 'Gagal memuat stok');
+    el.textContent = formatIdNumber(d.available);
+    el.parentElement.style.color = d.available > 0 ? 'var(--ok)' : 'var(--warn)';
+  } catch(e) { el.textContent = '-'; el.parentElement.style.color = 'var(--text-2)'; }
+}
+function startNetflixStockPolling() {
+  if (netflixStockTimer) clearInterval(netflixStockTimer);
+  loadNetflixStock();
+  netflixStockTimer = setInterval(function() {
+    if (typeof isPageVisible === 'undefined' || isPageVisible) loadNetflixStock();
+  }, 6000);
+}
+function stopNetflixStockPolling() {
+  if (netflixStockTimer) { clearInterval(netflixStockTimer); netflixStockTimer = null; }
 }
 function netflixHistoryCard(item) {
   const date = new Date(item.timestamp || Date.now()).toLocaleString('id-ID');
@@ -5116,6 +5209,7 @@ async function adminAddNetflixTokens() {
       showToast(d.message || 'Stok Netflix ditambahkan','success');
     }
     await adminLoadNetflixStock();
+    await loadNetflixStock(); // sinkronkan kartu stok user bila sedang terbuka
   } catch(e) { showToast(e.message || 'Gagal menambahkan stok','error'); }
 }
 
@@ -7667,6 +7761,30 @@ function isValidStoredTokenLink(link) {
   return /^https:\/\//i.test(String(link || ''));
 }
 
+// ====== HITUNGAN STOK AKUN AKTIF UNTUK DITAMPILKAN KE USER ======
+// Angka yang dilihat user bersifat KUMULATIF: hanya BERTAMBAH saat admin menambah stok,
+// dan TIDAK PERNAH turun walau user melakukan generate token.
+async function getNetflixDisplayStockCount() {
+  const statsRef = ref(db, 'netflixStats/activeStockCount');
+  const snap = await get(statsRef);
+  if (snap.exists()) return Math.max(0, Number(snap.val()) || 0);
+  // Seed pertama kali: hitung semua link valid yang pernah masuk ke stok.
+  const poolSnap = await get(child(ref(db), 'netflixTokens'));
+  const pool = poolSnap.exists() ? poolSnap.val() : {};
+  const seed = Object.values(pool).filter(v => v && typeof v === 'object' && isValidStoredTokenLink(v.link)).length;
+  try { await set(statsRef, seed); } catch(e) {}
+  return seed;
+}
+async function bumpNetflixDisplayStock(count) {
+  if (!(count > 0)) return;
+  try {
+    await update(ref(db, 'netflixStats'), { activeStockCount: increment(count) });
+  } catch(e) {
+    const cur = await getNetflixDisplayStockCount();
+    await set(ref(db, 'netflixStats/activeStockCount'), cur + count);
+  }
+}
+
 function jsonResponse(res, code, data) {
   const body = JSON.stringify(data);
   res.writeHead(code, {
@@ -8245,6 +8363,24 @@ const server = http.createServer(async (req, res) => {
       await saveFeatureAccessToDb(settings);
       jsonResponse(res, 200, { success:true, message:'Pengaturan fitur diperbarui.', features:settings });
 
+    } else if (parsedUrl.pathname === '/api/netflix/stock' && req.method === 'GET') {
+      // Stok akun aktif Netflix: boleh dibaca SEMUA user (tanpa perlu admin).
+      // Klien memanggil endpoint ini secara berkala sehingga stok yang baru diisi admin langsung tampil.
+      const username = String(parsedUrl.searchParams.get('username') || '').toLowerCase();
+      const token = parsedUrl.searchParams.get('token') || '';
+      if (!username || !(await validateSessionToken(username, token))) return jsonResponse(res, 401, { success:false, message:'Sesi tidak valid.' });
+      const snap = await get(child(ref(db), 'netflixTokens'));
+      const pool = snap.exists() ? snap.val() : {};
+      let used = 0, total = 0;
+      Object.values(pool).forEach(v => {
+        if (!v || typeof v !== 'object') return;
+        total++;
+        if (v.used === true) used++;
+      });
+      // available = angka kumulatif untuk user: tidak turun saat generate, hanya naik saat admin mengisi stok.
+      const available = await getNetflixDisplayStockCount();
+      return jsonResponse(res, 200, { success:true, available, used, total });
+
     } else if (parsedUrl.pathname === '/api/netflix/history' && req.method === 'GET') {
       const username = String(parsedUrl.searchParams.get('username') || '').toLowerCase();
       const token = parsedUrl.searchParams.get('token') || '';
@@ -8330,6 +8466,8 @@ const server = http.createServer(async (req, res) => {
       if (!clean.length) return jsonResponse(res,400,{success:false,message:'Tidak ada link HTTPS yang valid.',rejected});
       const poolRef=ref(db,'netflixTokens'); const tx=await runTransaction(poolRef,current=>{ const pool=current&&typeof current==='object'?current:{}; clean.forEach(link=>{ const id='nf_'+crypto.randomBytes(12).toString('hex'); pool[id]={link,used:false,addedBy:username,addedAt:Date.now()}; }); return pool; },{applyLocally:false});
       if (!tx.committed) return jsonResponse(res,500,{success:false,message:'Gagal menyimpan stok token.'});
+      // Angka stok yang dilihat user naik sebanyak link yang valid diterima; tidak pernah diturunkan saat generate.
+      await bumpNetflixDisplayStock(clean.length);
       const msg = clean.length+' link token berhasil ditambahkan ke stok'+(recognizedNetflixCount?' ('+recognizedNetflixCount+' dikenali sebagai link token Netflix resmi)':'')+'.'+(rejected.length?' '+rejected.length+' baris ditolak.':'');
       return jsonResponse(res,200,{success:true,message:msg,added:clean.length,recognizedNetflix:recognizedNetflixCount,rejected});
 
@@ -8435,10 +8573,22 @@ const server = http.createServer(async (req, res) => {
         return jsonResponse(res,200,{success:true,summary:pool.summary,activeProxies:safePool,inactive:pool.inactive.map(x=>({id:x.id,masked:x.masked,reason:x.reason}))});
       } catch(e) { return jsonResponse(res,502,{success:false,message:e.message || 'Pemeriksaan proxy gagal.'}); }
 
+    } else if (parsedUrl.pathname === '/api/whatsapp-react/daily' && req.method === 'GET') {
+      // Status batas harian React WhatsApp (2x/hari untuk semua user termasuk VIP).
+      const username = String(parsedUrl.searchParams.get('username') || '').toLowerCase();
+      const token = parsedUrl.searchParams.get('token') || '';
+      if (!username || !(await validateSessionToken(username, token))) return jsonResponse(res, 401, { success:false, message:'Sesi tidak valid.' });
+      const u = await getUserFromDb(username);
+      const isAdmin = !!(u && u.isAdmin);
+      const usage = await getWaReactDailyUsage(username);
+      const remaining = isAdmin ? WHATSAPP_REACT_DAILY_LIMIT : Math.max(0, WHATSAPP_REACT_DAILY_LIMIT - usage.count);
+      return jsonResponse(res, 200, { success:true, limit:WHATSAPP_REACT_DAILY_LIMIT, usedToday:usage.count, remaining, day:usage.day, isAdmin });
+
     } else if (parsedUrl.pathname === '/api/whatsapp-react' && req.method === 'POST') {
       // React WhatsApp memakai limit request yang sama dengan fitur lain: 1 proses = 1 poin limit = 10 request.
+      // BATAS HARIAN: maksimal 2x per hari untuk SEMUA user (VIP tetap kena, tidak bisa bypass); admin tanpa batas.
       // Akses (Semua User / VIP Saja / Nonaktif) diatur admin lewat Kontrol Akses Fitur.
-      // Gagal = limit dikembalikan otomatis. Semua proses (sukses/gagal) tercatat di riwayat Panel Admin.
+      // Gagal = limit request dikembalikan otomatis (hitungan harian juga dikembalikan bila proses gagal). Semua proses (sukses/gagal) tercatat di riwayat Panel Admin.
       let payload; try { payload = JSON.parse(await readBody(req) || '{}'); } catch(e) { return jsonResponse(res,400,{success:false,message:'Format request tidak valid.'}); }
       const requester = String(payload.username || '').toLowerCase(), token = String(payload.token || '');
       if (!requester || !(await validateSessionToken(requester, token))) return jsonResponse(res,401,{success:false,message:'Sesi tidak valid. Silakan login ulang.'});
@@ -8446,10 +8596,30 @@ const server = http.createServer(async (req, res) => {
       const channelUrl = String(payload.url || '').trim();
       const emojiInput = String(payload.emojis || '❤️ 👍').trim() || '❤️ 👍';
       try { parseChannelPostUrl(channelUrl); } catch(e) { return jsonResponse(res,400,{success:false,message:e.message || 'URL saluran tidak valid.'}); }
+      // Cek batas harian 2x sebelum limit request dipakai, supaya user yang sudah habis jatah harian
+      // tidak kehilangan poin request VIP-nya.
+      const requesterObj = await getUserFromDb(requester);
+      const isAdminReq = !!(requesterObj && requesterObj.isAdmin);
+      if (!isAdminReq) {
+        const dailyUsage = await getWaReactDailyUsage(requester);
+        if (dailyUsage.count >= WHATSAPP_REACT_DAILY_LIMIT) {
+          return jsonResponse(res, 403, { success:false, message:'Limit harian React WhatsApp tercapai: maksimal ' + WHATSAPP_REACT_DAILY_LIMIT + 'x per hari untuk semua user (VIP juga berlaku). Silakan coba lagi besok.' });
+        }
+      }
       let quota;
       try { quota = await consumeFeatureQuota(requester, 'whatsappReact'); }
       catch(e) { return jsonResponse(res,e.statusCode || 500,{success:false,message:e.message}); }
-      const isAdminReq = !!(quota.userObj && quota.userObj.isAdmin);
+      // Catat pemakaian harian; dikembalikan bila proses gagal (sama seperti pengembalian limit request).
+      let dailyConsumed = false;
+      if (!isAdminReq) {
+        try { await incWaReactDailyUsage(requester); dailyConsumed = true; }
+        catch(e) { console.error('[WA REACT DAILY] Gagal mencatat pemakaian harian:', e.message); }
+      }
+      const rollbackWaReactDaily = async () => {
+        if (!dailyConsumed) return;
+        dailyConsumed = false;
+        try { await decWaReactDailyUsage(requester); } catch(e) {}
+      };
       const buildQuotaInfo = async () => {
         const u = await getUserFromDb(requester);
         const used = u && u.activatedEmails ? u.activatedEmails.length : 0;
@@ -8474,6 +8644,7 @@ const server = http.createServer(async (req, res) => {
         const result = await sendReaction(channelUrl, emojiInput);
         if (!result.success) {
           let refilled = false; try { refilled = await refillQuotaIfNeeded(requester, quota.quotaEntry); } catch(e) {}
+          await rollbackWaReactDaily();
           const rawMsg = result.message || 'Reaction gagal dikirim.';
           const oid = await saveHistory(false, 'Gagal: ' + rawMsg + (refilled ? ' (limit dikembalikan)' : ''), result.emojis, result.proxy);
           const out = { success:false, refilled, orderId:oid, quotaInfo:await buildQuotaInfo().catch(() => null),
@@ -8489,6 +8660,7 @@ const server = http.createServer(async (req, res) => {
         return jsonResponse(res,200,out);
       } catch(e) {
         let refilled = false; try { refilled = await refillQuotaIfNeeded(requester, quota.quotaEntry); } catch(ignore) {}
+        await rollbackWaReactDaily();
         const rawMsg = e.message || 'Reaction WhatsApp gagal.';
         const oid = await saveHistory(false, 'Gagal: ' + rawMsg + (refilled ? ' (limit dikembalikan)' : ''), null, null);
         return jsonResponse(res,502,{ success:false, refilled, orderId:oid, quotaInfo:await buildQuotaInfo().catch(() => null),
