@@ -527,26 +527,16 @@ const ACTION_TIMEOUT_MS = 20000;
 const PROBE_CONCURRENCY = 10;
 
 const RAW_PROXIES = [
-  '45.38.107.97:6014:qjzmkmou:zh86j4ufear8',
-  '198.23.243.226:6361:qjzmkmou:zh86j4ufear8',
-  '38.154.185.97:6370:qjzmkmou:zh86j4ufear8',
-  '198.46.161.42:5092:qjzmkmou:zh86j4ufear8',
-  '64.137.10.153:5803:qjzmkmou:zh86j4ufear8',
-  '104.164.49.38:7693:qjzmkmou:zh86j4ufear8',
-  '23.26.71.145:5628:qjzmkmou:zh86j4ufear8',
-  '104.239.107.47:5699:qjzmkmou:zh86j4ufear8',
-  '23.27.208.120:5830:qjzmkmou:zh86j4ufear8',
-  '23.229.19.94:8689:qjzmkmou:zh86j4ufear8',
-  '45.38.107.97:6014:xxuqjgbr:inr8p3r6lcm1',
-  '198.23.243.226:6361:xxuqjgbr:inr8p3r6lcm1',
-  '38.154.185.97:6370:xxuqjgbr:inr8p3r6lcm1',
-  '198.46.161.42:5092:xxuqjgbr:inr8p3r6lcm1',
-  '64.137.10.153:5803:xxuqjgbr:inr8p3r6lcm1',
-  '104.164.49.38:7693:xxuqjgbr:inr8p3r6lcm1',
-  '23.26.71.145:5628:xxuqjgbr:inr8p3r6lcm1',
-  '104.239.107.47:5699:xxuqjgbr:inr8p3r6lcm1',
-  '23.27.208.120:5830:xxuqjgbr:inr8p3r6lcm1',
-  '23.229.19.94:8689:xxuqjgbr:inr8p3r6lcm1',
+  '45.38.107.97:6014:wbaepnsn:858gdu4z9g9s',
+  '198.23.243.226:6361:wbaepnsn:858gdu4z9g9s',
+  '38.154.185.97:6370:wbaepnsn:858gdu4z9g9s',
+  '198.46.161.42:5092:wbaepnsn:858gdu4z9g9s',
+  '64.137.10.153:5803:wbaepnsn:858gdu4z9g9s',
+  '104.164.49.38:7693:wbaepnsn:858gdu4z9g9s',
+  '23.26.71.145:5628:wbaepnsn:858gdu4z9g9s',
+  '104.239.107.47:5699:wbaepnsn:858gdu4z9g9s',
+  '23.27.208.120:5830:wbaepnsn:858gdu4z9g9s',
+  '23.229.19.94:8689:wbaepnsn:858gdu4z9g9s',
 ];
 
 const HTML_HEADERS = {
@@ -681,6 +671,33 @@ function parseProxy(raw) {
     masked: `${user}:***@${host}:${port}`,
     proxyUrl: `http://${encodeURIComponent(user)}:${encodeURIComponent(pass)}@${host}:${port}`,
   };
+}
+
+// Menutup ProxyAgent tanpa menggantung: close() bisa menunggu koneksi lama selesai,
+// sehingga fungsi serverless kena timeout dan hosting membalas halaman non-JSON.
+async function closeAgentSafe(agent) {
+  if (!agent) return;
+  try {
+    await Promise.race([
+      agent.close(),
+      new Promise((resolve) => setTimeout(resolve, 1500)),
+    ]);
+  } catch {}
+  try { await agent.destroy(); } catch {}
+}
+
+// Ubah error proxy mentah menjadi alasan yang mudah dibaca admin.
+function describeProxyError(err) {
+  const raw = String(err?.cause?.message || err?.message || 'Koneksi gagal');
+  const m = raw.match(/Proxy response \((\d{3})\)/i);
+  const code = m ? Number(m[1]) : null;
+  if (code === 402 || /payment required/i.test(raw)) return 'Paket proxy habis/expired (402 Payment Required)';
+  if (code === 407) return 'Username/password proxy salah (407)';
+  if (code) return 'Proxy menolak koneksi (HTTP ' + code + ')';
+  if (/timeout|aborted/i.test(raw)) return 'Proxy timeout';
+  if (/ECONNREFUSED/i.test(raw)) return 'Proxy menolak koneksi (ECONNREFUSED)';
+  if (/ENOTFOUND|EAI_AGAIN/i.test(raw)) return 'Host proxy tidak ditemukan';
+  return raw.slice(0, 200);
 }
 
 function makeFingerprint(proxyId) {
@@ -820,7 +837,8 @@ async function probeSaurusProxy(proxy) {
     });
     const latencyMs = Date.now() - start;
     if (!res.ok) {
-      return { proxy, active: false, latencyMs, reason: `HTTP ${res.status}` };
+      await res.body?.cancel().catch(() => {});
+      return { proxy, active: false, latencyMs, reason: res.status === 402 ? 'Layanan membalas 402 Payment Required' : `HTTP ${res.status}` };
     }
 
     const parsed = await safeJson(res);
@@ -841,10 +859,10 @@ async function probeSaurusProxy(proxy) {
       proxy,
       active: false,
       latencyMs: Date.now() - start,
-      reason: err?.cause?.message || err?.message || 'Koneksi gagal',
+      reason: describeProxyError(err),
     };
   } finally {
-    await agent.close();
+    await closeAgentSafe(agent);
   }
 }
 
@@ -972,7 +990,7 @@ async function inspectChannel(rawUrl, preloadedPool = null) {
       upstream: json,
     };
   } finally {
-    await agent.close();
+    await closeAgentSafe(agent);
   }
 }
 
@@ -1170,7 +1188,7 @@ async function executeReactionOnce(proxy, postUrl, emoji) {
       error: err?.cause?.message || err?.message || 'Koneksi proxy gagal',
     };
   } finally {
-    await agent.close();
+    await closeAgentSafe(agent);
   }
 }
 
@@ -2209,16 +2227,16 @@ const HD_MAX_BYTES = 10 * 1024 * 1024;
 // Format: host:port:username:password. Bisa diganti lewat environment variable INSTAGRAM_PROXIES
 // (pisahkan dengan koma atau baris baru). Tanpa dependensi tambahan.
 const INSTAGRAM_PROXY_DEFAULT = [
-  '45.38.107.97:6014:qjzmkmou:zh86j4ufear8',
-  '198.23.243.226:6361:qjzmkmou:zh86j4ufear8',
-  '38.154.185.97:6370:qjzmkmou:zh86j4ufear8',
-  '198.46.161.42:5092:qjzmkmou:zh86j4ufear8',
-  '64.137.10.153:5803:qjzmkmou:zh86j4ufear8',
-  '104.164.49.38:7693:qjzmkmou:zh86j4ufear8',
-  '23.26.71.145:5628:qjzmkmou:zh86j4ufear8',
-  '104.239.107.47:5699:qjzmkmou:zh86j4ufear8',
-  '23.27.208.120:5830:qjzmkmou:zh86j4ufear8',
-  '23.229.19.94:8689:qjzmkmou:zh86j4ufear8'
+  '45.38.107.97:6014:wbaepnsn:858gdu4z9g9s',
+  '198.23.243.226:6361:wbaepnsn:858gdu4z9g9s',
+  '38.154.185.97:6370:wbaepnsn:858gdu4z9g9s',
+  '198.46.161.42:5092:wbaepnsn:858gdu4z9g9s',
+  '64.137.10.153:5803:wbaepnsn:858gdu4z9g9s',
+  '104.164.49.38:7693:wbaepnsn:858gdu4z9g9s',
+  '23.26.71.145:5628:wbaepnsn:858gdu4z9g9s',
+  '104.239.107.47:5699:wbaepnsn:858gdu4z9g9s',
+  '23.27.208.120:5830:wbaepnsn:858gdu4z9g9s',
+  '23.229.19.94:8689:wbaepnsn:858gdu4z9g9s'
 ];
 function parseProxyList(raw) {
   return String(raw || '').split(/[\s,]+/).map(x => x.trim()).filter(Boolean).map(line => {
@@ -4651,6 +4669,67 @@ const htmlTemplate = `<!DOCTYPE html>
 </div>
 
 <script>
+// ====== PARSER JSON AMAN (client) ======
+// Jika server/hosting membalas teks biasa (mis. "Payment Required", halaman error Vercel, timeout),
+// r.json() tidak lagi memunculkan error "Unexpected token ... is not valid JSON",
+// tetapi pesan yang jelas berdasarkan status HTTP. Berlaku untuk semua fitur.
+(function(){
+  if (!window.Response || Response.prototype.__safeJsonPatched) return;
+  Response.prototype.__safeJsonPatched = true;
+  Response.prototype.json = async function(){
+    const status = this.status;
+    let text = '';
+    try { text = await this.text(); } catch(e) { throw new Error('Gagal membaca respons server (HTTP ' + status + ').'); }
+    if (!text || !text.trim()) {
+      if (status >= 200 && status < 300) return {};
+      throw new Error('Server tidak mengirim respons (HTTP ' + status + '). Coba lagi.');
+    }
+    try { return JSON.parse(text); } catch(e) {}
+    const low = text.toLowerCase();
+    let msg;
+    if (status === 402 || low.indexOf('payment required') === 0 || low.indexOf('payment_required') !== -1) {
+      msg = 'Hosting menolak request (402 Payment Required). Batas pemakaian paket hosting (Vercel) habis atau deployment dijeda. Cek dashboard hosting lalu coba lagi.';
+    } else if (status === 504 || low.indexOf('timeout') !== -1) {
+      msg = 'Server terlalu lama merespons (timeout). Coba lagi beberapa saat lagi.';
+    } else if (status === 413) {
+      msg = 'Ukuran data terlalu besar untuk dikirim ke server.';
+    } else if (status === 429) {
+      msg = 'Terlalu banyak request. Tunggu sebentar lalu coba lagi.';
+    } else if (status >= 500) {
+      msg = 'Server sedang bermasalah (HTTP ' + status + '). Coba lagi nanti.';
+    } else {
+      msg = 'Respons server tidak valid (HTTP ' + status + ').';
+    }
+    const err = new Error(msg);
+    err.httpStatus = status;
+    err.rawText = text.slice(0, 300);
+    throw err;
+  };
+})();
+// ====== HEADER SESI OTOMATIS (client) ======
+// Setiap request ke /api/ membawa username + token sesi di header, dipakai server untuk
+// memastikan akun admin (bypass captcha). Server tetap memvalidasi token ke database.
+(function(){
+  if (window.__authFetchPatched) return;
+  window.__authFetchPatched = true;
+  const origFetch = window.fetch.bind(window);
+  window.fetch = function(input, init){
+    try {
+      const url = typeof input === 'string' ? input : (input && input.url) || '';
+      const sameOrigin = url.indexOf('/api/') === 0 || url.indexOf(location.origin + '/api/') === 0;
+      const user = (typeof loggedInUsername !== 'undefined' && loggedInUsername) ? loggedInUsername : '';
+      const tok = localStorage.getItem('authToken') || '';
+      if (sameOrigin && user && tok) {
+        init = Object.assign({}, init || {});
+        const h = new Headers(init.headers || (typeof input !== 'string' && input && input.headers) || {});
+        if (!h.has('X-Auth-User')) h.set('X-Auth-User', user);
+        if (!h.has('X-Auth-Token')) h.set('X-Auth-Token', tok);
+        init.headers = h;
+      }
+    } catch(e) {}
+    return origFetch(input, init);
+  };
+})();
 const BASE_QUOTA = 2;
 
 let currentAuthMode = 'login';
@@ -4658,6 +4737,12 @@ let currentAuthMode = 'login';
 // Menampilkan popup verifikasi Cloudflare, lalu mengembalikan token (Promise). Ditolak jika dibatalkan / gagal.
 const CF_TURNSTILE_SITEKEY = '${TURNSTILE_SITE_KEY}';
 function getCfToken() {
+  // Admin tidak perlu verifikasi captcha (server memeriksa ulang status admin + token sesi).
+  try {
+    if (typeof isAdminUser !== 'undefined' && isAdminUser && typeof loggedInUsername !== 'undefined' && loggedInUsername && localStorage.getItem('authToken')) {
+      return Promise.resolve('admin-bypass');
+    }
+  } catch(e) {}
   return new Promise(function(resolve, reject) {
     var overlay = document.createElement('div');
     overlay.style.cssText = 'position:fixed;inset:0;z-index:99999;background:rgba(0,0,0,0.6);display:flex;flex-direction:column;align-items:center;justify-content:center;padding:16px;';
@@ -5495,14 +5580,27 @@ async function handleWhatsAppProxyCheck() {
   if (!isAdminUser) return showToast('Akses ditolak!', 'error');
   const btn = document.getElementById('btn-wr-proxy'), out = document.getElementById('wr-proxy-result');
   btn.disabled = true; btn.textContent = 'Memeriksa proxy...';
+  const ctrl = new AbortController();
+  const killer = setTimeout(() => ctrl.abort(), 60000);
+  const esc = (v) => String(v == null ? '' : v).replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   try {
-    const r = await fetch('/api/whatsapp-proxy-check', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(whatsappReactAuth()) });
-    const d = await r.json(); if (!d.success) throw new Error(d.message || 'Cek proxy gagal');
+    const r = await fetch('/api/whatsapp-proxy-check', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(whatsappReactAuth()), signal: ctrl.signal });
+    const d = await r.json();
+    if (!d || !d.success) throw new Error((d && d.message) || ('Cek proxy gagal (HTTP ' + r.status + ')'));
     const sm = d.summary || {};
-    out.innerHTML = '<div style="font-size:11px;line-height:1.7;">Proxy aktif: <b>' + sm.active_unique_ips + '</b><br>Tersedia: <b>' + sm.available_ips + '</b><br>Habis: <b>' + sm.exhausted_ips + '</b><br>Tidak aktif: <b>' + sm.inactive_entries + '</b><br>Sisa kuota pool: <b>' + sm.total_remaining + '</b></div>';
+    let html = '<div style="font-size:11px;line-height:1.7;">Proxy aktif: <b>' + esc(sm.active_unique_ips || 0) + '</b><br>Tersedia: <b>' + esc(sm.available_ips || 0) + '</b><br>Habis: <b>' + esc(sm.exhausted_ips || 0) + '</b><br>Tidak aktif: <b>' + esc(sm.inactive_entries || 0) + '</b><br>Sisa kuota pool: <b>' + esc(sm.total_remaining || 0) + '</b>';
+    const inactive = Array.isArray(d.inactive) ? d.inactive : [];
+    if (inactive.length) {
+      html += '<div style="margin-top:6px;opacity:.85;">Alasan tidak aktif:</div>';
+      html += inactive.slice(0, 20).map((x) => '<div>• ' + esc(x.masked || x.id) + ': ' + esc(x.reason || '-') + '</div>').join('');
+    }
+    html += '</div>';
+    out.innerHTML = html;
     out.classList.remove('hide');
-  } catch(e) { out.textContent = e.message || 'Cek proxy gagal'; out.classList.remove('hide'); }
-  finally { btn.disabled = false; btn.textContent = 'Cek Proxy Aktif'; }
+  } catch(e) {
+    out.textContent = e.name === 'AbortError' ? 'Cek proxy dibatalkan karena terlalu lama (lebih dari 60 detik).' : (e.message || 'Cek proxy gagal');
+    out.classList.remove('hide');
+  } finally { clearTimeout(killer); btn.disabled = false; btn.textContent = 'Cek Proxy Aktif'; }
 }
 
 // ====== NETFLIX PREMIUM TOKEN POOL ======
@@ -8258,7 +8356,29 @@ function verifyTurnstile(token, ip) {
 }
 
 // Mengembalikan true jika lolos. Jika gagal, respons 403 sudah dikirim (caller cukup "return").
+// ====== ADMIN TANPA BATASAN ======
+// Admin bebas memakai semua fitur: tanpa limit request, tanpa limit harian, tetap bisa saat server
+// offline / fitur dinonaktifkan / khusus VIP, dan tanpa verifikasi captcha.
+// Status admin SELALU dicek dari database + token sesi (tidak bisa dipalsukan dari browser).
+async function isAdminUsername(username) {
+  const clean = String(username || '').toLowerCase();
+  if (!clean) return false;
+  try { const u = await getUserFromDb(clean); return !!(u && u.isAdmin); } catch (e) { return false; }
+}
+async function isAdminSessionFromHeaders(req) {
+  const user = String(req.headers['x-auth-user'] || '').toLowerCase();
+  const token = String(req.headers['x-auth-token'] || '');
+  if (!user || !token) return false;
+  try { if (!(await validateSessionToken(user, token))) return false; } catch (e) { return false; }
+  return isAdminUsername(user);
+}
+
 async function requireTurnstile(req, res, token) {
+  if (token === 'admin-bypass') {
+    if (await isAdminSessionFromHeaders(req)) return true;
+    jsonResponse(res, 403, { success: false, captcha: true, message: 'Verifikasi admin gagal. Silakan login ulang.', error: 'Verifikasi admin gagal.' });
+    return false;
+  }
   const r = await verifyTurnstile(token, getClientIp(req));
   if (r.ok) return true;
   jsonResponse(res, 403, { success: false, captcha: true, message: r.message, error: r.message });
@@ -8550,7 +8670,7 @@ const server = http.createServer(async (req, res) => {
       const now = Date.now(), day = new Date().toISOString().slice(0,10);
       const usage = user.aiUsageDay === day ? Number(user.aiUsageCount || 0) : 0;
       const vip = !!user.isAdmin || (!!user.isVipAccount && Number(userRequestStats(user).remainingRequests) > 0);
-      return banggusJson(res, 200, {success:true, enabled:cfg.enabled, unlimited:true, vip, models:cfg.models.filter(m => m.active).map(({providerModel,...m})=>({...m, vipOnly:!!m.vipOnly, locked:!!m.vipOnly && !vip})), used:0, limit:null});
+      return banggusJson(res, 200, {success:true, enabled:cfg.enabled || !!user.isAdmin, unlimited:true, vip, isAdmin:!!user.isAdmin, models:cfg.models.filter(m => m.active || user.isAdmin).map(({providerModel,...m})=>({...m, vipOnly:!!m.vipOnly, locked:!!m.vipOnly && !vip})), used:0, limit:null});
     }
     if (parsedUrl.pathname === '/api/banggus-ai/admin-settings' && req.method === 'GET') {
       const username = String(parsedUrl.searchParams.get('username') || '').toLowerCase();
@@ -8591,14 +8711,14 @@ const server = http.createServer(async (req, res) => {
       const auth = await banggusAuth(body);
       if (!auth) return banggusJson(res, 401, {success:false,message:'Silakan login kembali.'});
       const cfg = await getBanggusAiSettings();
-      if (!cfg.enabled) return banggusJson(res, 403, {success:false,message:'Banggus AI sedang dinonaktifkan admin.'});
+      if (!cfg.enabled && !auth.user.isAdmin) return banggusJson(res, 403, {success:false,message:'Banggus AI sedang dinonaktifkan admin.'});
       const user = auth.user, now = Date.now(), day = new Date().toISOString().slice(0,10);
       const vip = !!user.isAdmin || (!!user.isVipAccount && Number(userRequestStats(user).remainingRequests) > 0);
       const extensionActive = Number(user.aiExtensionUntil || 0) > now;
       const used = user.aiUsageDay === day ? Number(user.aiUsageCount || 0) : 0;
       // Banggus AI tanpa batas pesan untuk semua user (limit harian dihapus).
       const modelId = String(body.model || 'banggus-2.5');
-      const model = cfg.models.find(m => m.id === modelId && m.active);
+      const model = cfg.models.find(m => m.id === modelId && (m.active || user.isAdmin));
       if (!model) return banggusJson(res, 403, {success:false,message:'Model tidak tersedia.'});
       if (model.vipOnly && !vip) return banggusJson(res, 403, {success:false,vipRequired:true,message:'Model VIP ini khusus user VIP. Beli VIP untuk memakainya, atau pilih model lain.'});
       const prompt = String(body.message || '').trim();
@@ -8910,7 +9030,7 @@ const server = http.createServer(async (req, res) => {
       let payload; try { payload = JSON.parse(await readBody(req) || '{}'); } catch(e) { return jsonResponse(res,400,{success:false,message:'Format request tidak valid.'}); }
       const username = String(payload.username || '').toLowerCase();
       if (!username || !(await validateSessionToken(username, payload.token || ''))) return jsonResponse(res,401,{success:false,message:'Sesi tidak valid.'});
-      if (currentServerStatus !== 'online') return jsonResponse(res,503,{success:false,message:'Server offline!'});
+      if (currentServerStatus !== 'online' && !(await isAdminUsername(username))) return jsonResponse(res,503,{success:false,message:'Server offline!'});
       if (!(await requireTurnstile(req, res, payload.cfToken))) return;
       let quota; try { quota = await consumeFeatureQuota(username, 'netflixPremium'); } catch(e) { return jsonResponse(res,e.statusCode || 500,{success:false,message:e.message}); }
       try {
@@ -8993,7 +9113,7 @@ const server = http.createServer(async (req, res) => {
       const username = String(parsedUrl.searchParams.get('username') || '').toLowerCase();
       const token = parsedUrl.searchParams.get('token') || '';
       if (!username || !(await validateSessionToken(username, token))) return jsonResponse(res, 401, { success:false, message:'Sesi tidak valid. Silakan login ulang.' });
-      if (currentServerStatus !== 'online') return jsonResponse(res, 503, { success:false, message:'Server offline!' });
+      if (currentServerStatus !== 'online' && !(await isAdminUsername(username))) return jsonResponse(res, 503, { success:false, message:'Server offline!' });
       if (!(await requireTurnstile(req, res, parsedUrl.searchParams.get('cf_token')))) return;
       let quota;
       try { quota = await consumeFeatureQuota(username, 'capcutPro'); }
@@ -9034,7 +9154,7 @@ const server = http.createServer(async (req, res) => {
       const token = String(payload.token || '');
       if (!requester || !(await validateSessionToken(requester, token)))
         return jsonResponse(res, 401, { success:false, message:'Sesi tidak valid. Silakan login ulang.' });
-      if (currentServerStatus !== 'online') return jsonResponse(res, 503, { success:false, message:'Server offline!' });
+      if (currentServerStatus !== 'online' && !(await isAdminUsername(requester))) return jsonResponse(res, 503, { success:false, message:'Server offline!' });
       if (!(await requireTurnstile(req, res, payload.cfToken))) return;
       const serviceKey = parsedUrl.pathname === '/api/instagram-likes' ? 'likes' : (payload.service || 'likes');
       if (!INSTAGRAM_SERVICES[serviceKey])
@@ -9117,7 +9237,7 @@ const server = http.createServer(async (req, res) => {
       let payload; try { payload = JSON.parse(await readBody(req) || '{}'); } catch(e) { return jsonResponse(res,400,{success:false,message:'Format request tidak valid.'}); }
       const requester = String(payload.username || '').toLowerCase(), token = String(payload.token || '');
       if (!requester || !(await validateSessionToken(requester, token))) return jsonResponse(res,401,{success:false,message:'Sesi tidak valid. Silakan login ulang.'});
-      if (currentServerStatus !== 'online') return jsonResponse(res,503,{success:false,message:'Server offline!'});
+      if (currentServerStatus !== 'online' && !(await isAdminUsername(requester))) return jsonResponse(res,503,{success:false,message:'Server offline!'});
       const checkerObj = await getUserFromDb(requester);
       const checkerIsAdmin = !!(checkerObj && checkerObj.isAdmin);
       try { await checkFeatureAccessForUser(requester, 'whatsappReact'); }
@@ -9139,7 +9259,11 @@ const server = http.createServer(async (req, res) => {
       if (!adminObj || !adminObj.isAdmin) return jsonResponse(res,403,{success:false,message:'Fitur cek proxy hanya dapat digunakan admin.'});
       try {
         assertWhatsAppReactDependency();
-        const pool = await checkActiveProxies();
+        let deadlineTimer;
+        const pool = await Promise.race([
+          checkActiveProxies(),
+          new Promise((_, reject) => { deadlineTimer = setTimeout(() => reject(new Error('Pemeriksaan proxy melebihi batas waktu 25 detik. Coba lagi nanti.')), 25000); }),
+        ]).finally(() => clearTimeout(deadlineTimer));
         const safePool = pool.activeProxies.map(x => ({ id:x.id, masked:x.masked, latencyMs:x.latencyMs, quota:x.quota }));
         return jsonResponse(res,200,{success:true,summary:pool.summary,activeProxies:safePool,inactive:pool.inactive.map(x=>({id:x.id,masked:x.masked,reason:x.reason}))});
       } catch(e) { return jsonResponse(res,502,{success:false,message:e.message || 'Pemeriksaan proxy gagal.'}); }
@@ -9163,7 +9287,7 @@ const server = http.createServer(async (req, res) => {
       let payload; try { payload = JSON.parse(await readBody(req) || '{}'); } catch(e) { return jsonResponse(res,400,{success:false,message:'Format request tidak valid.'}); }
       const requester = String(payload.username || '').toLowerCase(), token = String(payload.token || '');
       if (!requester || !(await validateSessionToken(requester, token))) return jsonResponse(res,401,{success:false,message:'Sesi tidak valid. Silakan login ulang.'});
-      if (currentServerStatus !== 'online') return jsonResponse(res,503,{success:false,message:'Server offline!'});
+      if (currentServerStatus !== 'online' && !(await isAdminUsername(requester))) return jsonResponse(res,503,{success:false,message:'Server offline!'});
       if (!(await requireTurnstile(req, res, payload.cfToken))) return;
       const channelUrl = String(payload.url || '').trim();
       const emojiInput = String(payload.emojis || '❤️ 👍').trim() || '❤️ 👍';
@@ -9247,7 +9371,7 @@ const server = http.createServer(async (req, res) => {
       const token = String(payload.token || '');
       if (!requester || !(await validateSessionToken(requester, token)))
         return jsonResponse(res, 401, { success:false, message:'Sesi tidak valid. Silakan login ulang.' });
-      if (currentServerStatus !== 'online') return jsonResponse(res, 503, { success:false, message:'Server offline!' });
+      if (currentServerStatus !== 'online' && !(await isAdminUsername(requester))) return jsonResponse(res, 503, { success:false, message:'Server offline!' });
       if (!(await requireTurnstile(req, res, payload.cfToken))) return;
       const channelUrl = String(payload.url || '').trim();
       const optionNumber = String(payload.number || '').trim();
