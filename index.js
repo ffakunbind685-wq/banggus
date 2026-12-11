@@ -81,6 +81,13 @@ const SUNTIK_SOSMED_DAILY_LIMIT = 2;
 const CAPCUT_API_URL = 'https://api.izzxd.my.id/api/tools/capcut-pro';
 const CAPCUT_API_KEY = String(process.env.CAPCUT_API_KEY || 'izzxd-i3fvfjr');
 
+// ====== CLOUDFLARE TURNSTILE ======
+// Dipakai di: Login, Register, Alight Motion, HD Foto, CapCut Pro, Suntik Sosmed, Vote Saluran, React WhatsApp, Netflix Premium.
+// Sebaiknya simpan di environment variable TURNSTILE_SITE_KEY / TURNSTILE_SECRET_KEY (nilai di bawah hanya cadangan).
+const TURNSTILE_SITE_KEY = String(process.env.TURNSTILE_SITE_KEY || '0x4AAAAAAGqF8wv3I2sPikKT');
+const TURNSTILE_SECRET_KEY = String(process.env.TURNSTILE_SECRET_KEY || '0x4AAAAAAGqF8zRJfww3r9WaNUNo7gZqWhg');
+const TURNSTILE_VERIFY_TIMEOUT = 10 * 1000;
+
 
 // ====== INSTAGRAM SERVICES (LEOFAME) ======
 // Satu fitur Instagram dengan pemilihan layanan oleh user.
@@ -3452,6 +3459,7 @@ const htmlTemplate = `<!DOCTYPE html>
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>AM PREMIUM • BANGGUS</title>
 <script src="https://cdn.tailwindcss.com"></script>
+<script src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit" async defer></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
 <style>
@@ -4358,6 +4366,10 @@ const htmlTemplate = `<!DOCTYPE html>
           <div><label class="field-label">URL Postingan Saluran WhatsApp *</label><input type="url" id="wr-url" class="inp" placeholder="https://whatsapp.com/channel/ID/POST" autocomplete="url"></div>
           <div><label class="field-label">Emoji Reaction</label><input type="text" id="wr-emojis" class="inp" value="❤️ 👍" placeholder="❤️ 👍 🔥"><div style="font-size:9.5px;color:var(--text-2);margin-top:3px;">Pisahkan beberapa emoji dengan spasi atau koma.</div></div>
           <button id="btn-wr-channel" onclick="handleWhatsAppChannelCheck()" class="btn btn-ghost" style="width:100%;">Cek Saluran</button>
+          <div id="wr-cf-wrap" style="display:flex;flex-direction:column;align-items:center;gap:6px;">
+            <div id="wr-cf-box" style="display:flex;justify-content:center;min-height:65px;width:100%;overflow:hidden;"></div>
+            <div id="wr-cf-hint" style="font-size:11px;color:var(--text-2);text-align:center;">Selesaikan verifikasi Cloudflare di atas.</div>
+          </div>
           <button id="btn-wr-send" onclick="handleWhatsAppReact()" class="btn" style="width:100%;background:linear-gradient(135deg,#16a34a,#059669);color:white;">Kirim React</button>
         </div>
         <div id="wr-loading" class="hide" style="font-size:11px;color:var(--text-2);text-align:center;padding:10px;">Memproses...</div>
@@ -4637,6 +4649,68 @@ const htmlTemplate = `<!DOCTYPE html>
 const BASE_QUOTA = 2;
 
 let currentAuthMode = 'login';
+// ====== CLOUDFLARE TURNSTILE (client) ======
+// Menampilkan popup verifikasi Cloudflare, lalu mengembalikan token (Promise). Ditolak jika dibatalkan / gagal.
+const CF_TURNSTILE_SITEKEY = '${TURNSTILE_SITE_KEY}';
+function getCfToken() {
+  return new Promise(function(resolve, reject) {
+    var overlay = document.createElement('div');
+    overlay.style.cssText = 'position:fixed;inset:0;z-index:99999;background:rgba(0,0,0,0.6);display:flex;flex-direction:column;align-items:center;justify-content:center;padding:16px;';
+    var box = document.createElement('div');
+    box.style.cssText = 'display:flex;justify-content:center;min-height:65px;';
+    var errEl = document.createElement('div');
+    errEl.style.cssText = 'display:none;margin-top:12px;max-width:300px;padding:8px 10px;border-radius:8px;background:rgba(0,0,0,0.75);color:#fca5a5;font-size:11px;line-height:1.4;text-align:center;';
+    overlay.appendChild(box);
+    overlay.appendChild(errEl);
+    document.body.appendChild(overlay);
+    var widgetId = null, finished = false, tries = 0;
+    function cleanup() {
+      finished = true;
+      try { if (widgetId !== null && window.turnstile) window.turnstile.remove(widgetId); } catch (e) {}
+      if (overlay.parentNode) overlay.parentNode.removeChild(overlay);
+    }
+    // Ketuk area gelap di luar widget untuk membatalkan
+    overlay.addEventListener('click', function(e) {
+      if (e.target === overlay && !finished) { cleanup(); reject(new Error('Verifikasi dibatalkan.')); }
+    });
+    function errMessage(code) {
+      var c = String(code || '');
+      if (c.indexOf('110200') === 0) return 'Domain "' + location.hostname + '" belum diizinkan di widget Cloudflare (kode 110200). Tambahkan di Turnstile > Hostname Management.';
+      if (c.indexOf('110100') === 0 || c.indexOf('110110') === 0 || c.indexOf('400020') === 0) return 'Site key Cloudflare tidak valid (kode ' + c + ').';
+      return 'Verifikasi Cloudflare bermasalah' + (c ? ' (kode ' + c + ')' : '') + '. Mencoba ulang... Ketuk area gelap untuk batal.';
+    }
+    function draw() {
+      if (finished) return;
+      if (!window.turnstile || typeof window.turnstile.render !== 'function') {
+        if (++tries > 50) { cleanup(); return reject(new Error('Cloudflare gagal dimuat. Periksa koneksi lalu coba lagi.')); }
+        return setTimeout(draw, 200);
+      }
+      try {
+        widgetId = window.turnstile.render(box, {
+          sitekey: CF_TURNSTILE_SITEKEY,
+          theme: 'dark',
+          size: 'normal',
+          language: 'id',
+          retry: 'auto',
+          callback: function(token) { if (finished) return; cleanup(); resolve(token); },
+          'error-callback': function(code) {
+            if (finished) return true;
+            errEl.textContent = errMessage(code);
+            errEl.style.display = 'block';
+            return true;
+          },
+          'expired-callback': function() { try { window.turnstile.reset(widgetId); } catch (e) {} }
+        });
+      } catch (e) { cleanup(); reject(new Error('Verifikasi Cloudflare gagal dimuat.')); }
+    }
+    draw();
+  });
+}
+// Dipakai di tiap aksi: mengembalikan token, atau null (dan menampilkan toast) bila gagal/dibatalkan.
+async function askCfToken() {
+  try { return await getCfToken(); }
+  catch (e) { showToast(e.message || 'Verifikasi dibatalkan.', 'error'); return null; }
+}
 let loggedInUsername = '';
 let isAdminUser = false;
 let isVipUser = false;
@@ -5053,6 +5127,8 @@ async function loadCapcutAccess() {
 
 async function handleCapcutPro() {
   if (!loggedInUsername) return showToast('Harus login!', 'error');
+  const cfToken = await askCfToken();
+  if (!cfToken) return;
   const btn = document.getElementById('btn-capcut-pro');
   const loading = document.getElementById('capcut-loading');
   const result = document.getElementById('capcut-result');
@@ -5060,7 +5136,7 @@ async function handleCapcutPro() {
   try {
     const token = localStorage.getItem('authToken') || '';
     const referral = String(document.getElementById('capcut-referral')?.value || 'referral').trim() || 'referral';
-    const url = '/api/capcut-pro?username=' + encodeURIComponent(loggedInUsername) + '&token=' + encodeURIComponent(token) + '&referral=' + encodeURIComponent(referral);
+    const url = '/api/capcut-pro?username=' + encodeURIComponent(loggedInUsername) + '&token=' + encodeURIComponent(token) + '&referral=' + encodeURIComponent(referral) + '&cf_token=' + encodeURIComponent(cfToken);
     const res = await fetch(url);
     const data = await res.json();
     if (!data.success) throw new Error(data.message || 'CapCut Pro gagal diproses');
@@ -5154,6 +5230,8 @@ async function handleInstagramService() {
     if (!Number.isInteger(quantity) || quantity < (meta.qtyMin || 1) || quantity > meta.qtyMax)
       return showToast(meta.qtyMin === meta.qtyMax ? 'Hanya boleh memesan ' + meta.qtyMin + ' followers.' : 'Jumlah followers harus antara ' + (meta.qtyMin || 1) + ' sampai ' + meta.qtyMax + '.', 'error');
   }
+  const cfToken = await askCfToken();
+  if (!cfToken) return;
   const btn = document.getElementById('btn-instagram-likes');
   const loading = document.getElementById('ig-loading');
   const result = document.getElementById('ig-result');
@@ -5161,7 +5239,7 @@ async function handleInstagramService() {
   try {
     const res = await fetch('/api/instagram', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ username: loggedInUsername, token: localStorage.getItem('authToken') || '', service: key, target, quantity, speed })
+      body: JSON.stringify({ username: loggedInUsername, token: localStorage.getItem('authToken') || '', service: key, target, quantity, speed, cfToken })
     });
     const data = await res.json();
     if (!data.success) {
@@ -5210,6 +5288,8 @@ async function handleChannelVote() {
     return showToast('Nomor opsi vote harus angka mulai dari 1.', 'error');
   if (!Number.isInteger(count) || count < 1 || count > 10)
     return showToast('Jumlah vote harus antara 1 sampai 10.', 'error');
+  const cfToken = await askCfToken();
+  if (!cfToken) return;
   const btn = document.getElementById('btn-channel-vote');
   const loading = document.getElementById('cv-loading');
   const result = document.getElementById('cv-result');
@@ -5219,7 +5299,7 @@ async function handleChannelVote() {
     try {
       const res = await fetch('/api/channel-vote', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ username: loggedInUsername, token: localStorage.getItem('authToken') || '', url: url, number: number, count: count })
+        body: JSON.stringify({ username: loggedInUsername, token: localStorage.getItem('authToken') || '', url: url, number: number, count: count, cfToken: cfToken })
       });
       data = await res.json();
     } catch (e) {
@@ -5243,6 +5323,59 @@ async function handleChannelVote() {
   } finally { loading.classList.add('hide'); btn.disabled = false; loadChannelVoteAccess(); }
 }
 
+// ====== TURNSTILE INLINE (langsung tampil di halaman, tanpa popup) ======
+var wrCfWidgetId = null, wrCfToken = '', wrCfRendering = false;
+function renderWrCf() {
+  var box = document.getElementById('wr-cf-box');
+  var hint = document.getElementById('wr-cf-hint');
+  if (!box || wrCfRendering) return;
+  if (wrCfWidgetId !== null) return; // sudah tampil
+  wrCfRendering = true;
+  var tries = 0;
+  (function draw() {
+    if (!window.turnstile || typeof window.turnstile.render !== 'function') {
+      if (++tries > 75) { wrCfRendering = false; if (hint) hint.textContent = 'Cloudflare gagal dimuat. Muat ulang halaman.'; return; }
+      return setTimeout(draw, 200);
+    }
+    try {
+      wrCfWidgetId = window.turnstile.render(box, {
+        sitekey: CF_TURNSTILE_SITEKEY,
+        theme: 'dark',
+        size: 'flexible',
+        language: 'id',
+        retry: 'auto',
+        callback: function(token) {
+          wrCfToken = token;
+          if (hint) { hint.textContent = 'Verifikasi Cloudflare berhasil.'; hint.style.color = 'var(--ok)'; }
+        },
+        'error-callback': function(code) {
+          wrCfToken = '';
+          if (hint) { hint.textContent = errMessageWrCf(code); hint.style.color = 'var(--warn)'; }
+          return true;
+        },
+        'expired-callback': function() {
+          wrCfToken = '';
+          if (hint) { hint.textContent = 'Verifikasi kedaluwarsa. Menyegarkan...'; hint.style.color = 'var(--text-2)'; }
+          try { window.turnstile.reset(wrCfWidgetId); } catch (e) {}
+        }
+      });
+    } catch (e) { if (hint) hint.textContent = 'Verifikasi Cloudflare gagal dimuat.'; }
+    wrCfRendering = false;
+  })();
+}
+function errMessageWrCf(code) {
+  var c = String(code || '');
+  if (c.indexOf('110200') === 0) return 'Domain ' + location.hostname + ' belum diizinkan di Cloudflare Turnstile (kode 110200).';
+  if (c.indexOf('110100') === 0 || c.indexOf('110110') === 0 || c.indexOf('400020') === 0) return 'Site key Cloudflare tidak valid (kode ' + c + ').';
+  return 'Verifikasi Cloudflare bermasalah' + (c ? ' (kode ' + c + ')' : '') + '. Mencoba ulang...';
+}
+function resetWrCf() {
+  wrCfToken = '';
+  var hint = document.getElementById('wr-cf-hint');
+  if (hint) { hint.textContent = 'Selesaikan verifikasi Cloudflare di atas.'; hint.style.color = 'var(--text-2)'; }
+  try { if (wrCfWidgetId !== null && window.turnstile) window.turnstile.reset(wrCfWidgetId); } catch (e) {}
+}
+
 // ====== REACT WHATSAPP ======
 let waReactDailyRemaining = null;
 async function loadWhatsAppReactDaily() {
@@ -5257,6 +5390,7 @@ async function loadWhatsAppReactDaily() {
   } catch(e) { el.textContent = '—/2'; waReactDailyRemaining = null; }
 }
 async function loadWhatsAppReactAccess() {
+  renderWrCf();
   const btn = document.getElementById('btn-wr-send');
   const proxyCard = document.getElementById('wr-admin-proxy-card');
   if (proxyCard) proxyCard.classList.toggle('hide', !isAdminUser);
@@ -5309,10 +5443,17 @@ async function handleWhatsAppReact() {
   const url = String(document.getElementById('wr-url').value || '').trim();
   const emojis = String(document.getElementById('wr-emojis').value || '❤️ 👍').trim();
   if (!url) return showToast('Masukkan URL postingan saluran WhatsApp.', 'error');
+  const cfToken = wrCfToken;
+  if (!cfToken) {
+    renderWrCf();
+    showToast('Selesaikan verifikasi Cloudflare dulu.', 'error');
+    const w = document.getElementById('wr-cf-wrap'); if (w && w.scrollIntoView) w.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    return;
+  }
   const btn = document.getElementById('btn-wr-send'), loading = document.getElementById('wr-loading');
   btn.disabled = true; loading.textContent = 'Mengirim reaction WhatsApp...'; loading.classList.remove('hide');
   try {
-    const r = await fetch('/api/whatsapp-react', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({...whatsappReactAuth(), url, emojis}) });
+    const r = await fetch('/api/whatsapp-react', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({...whatsappReactAuth(), url, emojis, cfToken}) });
     const d = await r.json();
     if (d.quotaInfo) updateQuotaDisplay(d.quotaInfo);
     if (!d.success) { const err = new Error(d.message || 'Reaction gagal dikirim'); err.proxy = d.proxy; err.orderId = d.orderId; throw err; }
@@ -5320,7 +5461,7 @@ async function handleWhatsAppReact() {
     showToast('Reaction WhatsApp berhasil dikirim!', 'success');
     lastMyOrdersFetch = 0;
   } catch(e) { showWhatsAppReactResult(false, escapeHtml(e.message || 'Reaction gagal.') + (e.orderId ? '<br>ID Order: <span class="mono">' + escapeHtml(e.orderId) + '</span>' : '') + whatsappReactAdminProxyHtml(e.proxy)); showToast(e.message || 'Reaction gagal', 'error', 4500); }
-  finally { loading.classList.add('hide'); btn.disabled = false; loadWhatsAppReactAccess(); }
+  finally { loading.classList.add('hide'); btn.disabled = false; resetWrCf(); loadWhatsAppReactAccess(); }
 }
 async function handleWhatsAppProxyCheck() {
   if (!isAdminUser) return showToast('Akses ditolak!', 'error');
@@ -5400,10 +5541,12 @@ async function loadNetflixHistory() {
 }
 async function handleNetflixGenerate() {
   if (!loggedInUsername) return showToast('Silakan login terlebih dahulu','error');
+  const cfToken = await askCfToken();
+  if (!cfToken) return;
   const btn=document.getElementById('btn-netflix-generate'), loading=document.getElementById('netflix-loading'), result=document.getElementById('netflix-result');
   btn.disabled=true; loading.classList.remove('hide'); result.classList.add('hide');
   try {
-    const r=await fetch('/api/netflix/generate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(netflixAuthPayload())});
+    const r=await fetch('/api/netflix/generate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(Object.assign(netflixAuthPayload(), { cfToken }))});
     const d=await r.json(); if (!d.success) throw new Error(d.message || 'Generate gagal');
     result.innerHTML='<div style="padding:12px;border:1px solid rgba(34,197,94,.35);border-radius:10px;background:var(--ok-soft);"><div style="font-size:11px;font-weight:800;color:var(--ok);">Token berhasil diberikan</div><div class="mono" style="font-size:11px;word-break:break-all;margin-top:8px;">'+escapeHtml(d.link)+'</div><div style="display:flex;gap:7px;margin-top:10px;"><button class="btn btn-sm" data-link="'+escapeHtml(d.link).replace(/"/g,'&quot;')+'" onclick="copyNetflixLink(this.dataset.link)">Salin Link</button><a class="btn btn-ghost btn-sm" href="'+escapeHtml(d.link)+'" target="_blank" rel="noopener noreferrer" style="text-decoration:none;display:inline-flex;align-items:center;">Buka Link ↗</a></div></div>';
     result.classList.remove('hide'); if (d.quotaInfo) updateQuotaDisplay(d.quotaInfo); showToast('Netflix Premium berhasil di-generate','success'); await loadNetflixHistory();
@@ -5823,6 +5966,8 @@ async function handleGenerateHd() {
   if (!loggedInUsername) return showToast('Harus login!', 'error');
   if (!guardServerOnline('HD Foto')) return;
   if (!hdSelectedDataUrl) return showToast('Upload foto dulu!', 'error');
+  const cfToken = await askCfToken();
+  if (!cfToken) return;
   const btn = document.getElementById('btn-generate-hd');
   const btnText = document.getElementById('hd-btn-text');
   const loadingEl = document.getElementById('hd-loading');
@@ -5842,7 +5987,7 @@ async function handleGenerateHd() {
     if (!quotaData.success) throw new Error(quotaData.message || 'Gagal cek');
     if (!quotaData.allowed) throw new Error(quotaData.message || 'Limit request habis!');
     statusText.innerText = 'Meng-HD-kan foto...'; logText.innerText = 'Uploading & upscaling...';
-    const genRes = await fetch('/api/hd/upscale', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ username: loggedInUsername, image: hdSelectedDataUrl, fileName: hdSelectedFileName }) });
+    const genRes = await fetch('/api/hd/upscale', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ username: loggedInUsername, image: hdSelectedDataUrl, fileName: hdSelectedFileName, cfToken }) });
     const genData = await genRes.json();
     if (genData.success && genData.after) {
       progressFill.style.width = '100%'; statusText.innerText = 'Berhasil!'; logText.innerText = 'Success';
@@ -6067,13 +6212,15 @@ async function handleAuthAction() {
     setTimeout(() => formContainer.classList.remove('shake-error'), 500);
     return showToast('Perangkat sudah terdaftar!', 'error');
   }
+  const cfToken = await askCfToken();
+  if (!cfToken) return;
   const btn = document.getElementById('auth-submit-btn');
   const originalText = document.getElementById('auth-btn-text').innerText;
   btn.classList.add('btn-loading');
   btn.disabled = true;
   document.getElementById('auth-btn-text').innerText = '';
   try {
-    const res = await fetch('/api/auth', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ mode: currentAuthMode, username, password, deviceToken, pin: (currentAuthMode === 'login' && pinVisible) ? pin : undefined }) });
+    const res = await fetch('/api/auth', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ mode: currentAuthMode, username, password, deviceToken, cfToken, pin: (currentAuthMode === 'login' && pinVisible) ? pin : undefined }) });
     const data = await res.json();
     if (data.success) {
       if (currentAuthMode === 'register' && data.deviceToken) localStorage.setItem('am_device_token', data.deviceToken);
@@ -7852,6 +7999,8 @@ async function handleSendEmail() {
   const email = document.getElementById('target-email').value.trim();
   if (!email) return showToast('Masukkan email!', 'error');
   if (!guardServerOnline('Alight Motion')) return;
+  const cfToken = await askCfToken();
+  if (!cfToken) return;
   const btn = document.getElementById('btn-send');
   const sendText = document.getElementById('send-text');
   btn.disabled = true; sendText.innerText = 'Mengirim...';
@@ -7859,7 +8008,7 @@ async function handleSendEmail() {
   const resultText = document.getElementById('result-text');
   resultBox.classList.remove('hide'); resultText.innerText = 'Memproses...';
   try {
-    const res = await fetch('/api/magiclink', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ username: loggedInUsername, email }) });
+    const res = await fetch('/api/magiclink', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ username: loggedInUsername, email, cfToken }) });
     const data = await res.json();
     if (data.success) {
       sendText.innerText = 'Kirim Magic Link';
@@ -8020,8 +8169,99 @@ async function bumpNetflixDisplayStock(count) {
   }
 }
 
+// ====== VERIFIKASI CLOUDFLARE TURNSTILE ======
+function getClientIp(req) {
+  const cf = req.headers['cf-connecting-ip'];
+  if (cf) return String(cf).trim();
+  const xff = req.headers['x-forwarded-for'];
+  if (xff) return String(xff).split(',')[0].trim();
+  return (req.socket && req.socket.remoteAddress) || '';
+}
+
+function verifyTurnstile(token, ip) {
+  return new Promise((resolve) => {
+    const t = String(token || '').trim();
+    if (!t) return resolve({ ok: false, message: 'Verifikasi Cloudflare wajib diselesaikan.' });
+    if (t.length > 2048) return resolve({ ok: false, message: 'Token verifikasi tidak valid.' });
+    const params = new URLSearchParams();
+    params.append('secret', TURNSTILE_SECRET_KEY);
+    params.append('response', t);
+    if (ip) params.append('remoteip', ip);
+    const payload = params.toString();
+    let settled = false;
+    const finish = (v) => { if (!settled) { settled = true; resolve(v); } };
+    const reqCf = https.request({
+      hostname: 'challenges.cloudflare.com',
+      path: '/turnstile/v0/siteverify',
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'Content-Length': Buffer.byteLength(payload) },
+      timeout: TURNSTILE_VERIFY_TIMEOUT
+    }, (r) => {
+      let raw = '';
+      r.on('data', (c) => { raw += c; });
+      r.on('end', () => {
+        try {
+          const data = JSON.parse(raw);
+          if (data && data.success === true) return finish({ ok: true });
+          console.warn('Turnstile ditolak:', (data && data['error-codes']) || raw);
+          finish({ ok: false, message: 'Verifikasi Cloudflare gagal atau kedaluwarsa. Silakan coba lagi.' });
+        } catch (e) {
+          finish({ ok: false, message: 'Verifikasi Cloudflare gagal diproses. Coba lagi.' });
+        }
+      });
+    });
+    reqCf.on('timeout', () => { reqCf.destroy(); finish({ ok: false, message: 'Verifikasi Cloudflare timeout. Coba lagi.' }); });
+    reqCf.on('error', () => finish({ ok: false, message: 'Tidak dapat menghubungi Cloudflare. Coba lagi.' }));
+    reqCf.write(payload);
+    reqCf.end();
+  });
+}
+
+// Mengembalikan true jika lolos. Jika gagal, respons 403 sudah dikirim (caller cukup "return").
+async function requireTurnstile(req, res, token) {
+  const r = await verifyTurnstile(token, getClientIp(req));
+  if (r.ok) return true;
+  jsonResponse(res, 403, { success: false, captcha: true, message: r.message, error: r.message });
+  return false;
+}
+
+// ====== FORMAT RESPON JSON SERAGAM ======
+// Semua respon JSON diberi: status (true/false) + creator, diikuti field aslinya (message, data, dll).
+// Field lama "success" tetap dipertahankan agar frontend yang sudah ada tidak rusak.
+// Jika endpoint sudah punya field "status" sendiri (mis. 'online', 'pending', 'paid'), nilainya TIDAK ditimpa.
+const API_CREATOR = 'banggus official';
+// Penanda fitur per endpoint: tiap respon fitur membawa nama fitur & tipe-nya.
+const API_FEATURE_MAP = {
+  '/api/magiclink':               { feature: 'Alight Motion',    type: 'am' },
+  '/api/verif':                   { feature: 'Alight Motion',    type: 'am' },
+  '/api/hd/upscale':              { feature: 'HD Foto',          type: 'hd' },
+  '/api/hd/check-quota':          { feature: 'HD Foto',          type: 'hd' },
+  '/api/capcut-pro':              { feature: 'CapCut Pro',       type: 'capcut' },
+  '/api/instagram':               { feature: 'Suntik Sosmed',    type: 'instagram' },
+  '/api/instagram-likes':         { feature: 'Suntik Sosmed',    type: 'instagram' },
+  '/api/instagram/daily':         { feature: 'Suntik Sosmed',    type: 'instagram' },
+  '/api/channel-vote':            { feature: 'Vote Saluran',     type: 'channel-vote' },
+  '/api/whatsapp-react':          { feature: 'React WhatsApp',   type: 'whatsapp-react' },
+  '/api/whatsapp-react/daily':    { feature: 'React WhatsApp',   type: 'whatsapp-react' },
+  '/api/whatsapp-channel-check':  { feature: 'React WhatsApp',   type: 'whatsapp-react' },
+  '/api/netflix/generate':        { feature: 'Netflix Premium',  type: 'netflix' },
+  '/api/netflix/stock':           { feature: 'Netflix Premium',  type: 'netflix' },
+  '/api/netflix/history':         { feature: 'Netflix Premium',  type: 'netflix' }
+};
+function wrapApiResponse(code, data, res) {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return data;
+  let ok;
+  if (code >= 400) ok = false;
+  else if (data.success === false || data.ok === false) ok = false;
+  else if (data.success === true) ok = true;
+  else if (data.error) ok = false;
+  else ok = true;
+  const meta = (res && res.__apiFeature) || null;
+  return Object.assign({ status: ok, creator: API_CREATOR }, meta || {}, data);
+}
+
 function jsonResponse(res, code, data) {
-  const body = JSON.stringify(data);
+  const body = JSON.stringify(wrapApiResponse(code, data, res));
   res.writeHead(code, {
     'Content-Type': 'application/json',
     'Content-Length': Buffer.byteLength(body),
@@ -8253,6 +8493,7 @@ const server = http.createServer(async (req, res) => {
     return res.end('Bad request.');
   }
   trackUserRequest(req, res, parsedUrl);
+  res.__apiFeature = API_FEATURE_MAP[parsedUrl.pathname] || null;
 
   try {
     currentServerStatus = await getServerStatusFromDb();
@@ -8629,6 +8870,7 @@ const server = http.createServer(async (req, res) => {
       const username = String(payload.username || '').toLowerCase();
       if (!username || !(await validateSessionToken(username, payload.token || ''))) return jsonResponse(res,401,{success:false,message:'Sesi tidak valid.'});
       if (currentServerStatus !== 'online') return jsonResponse(res,503,{success:false,message:'Server offline!'});
+      if (!(await requireTurnstile(req, res, payload.cfToken))) return;
       let quota; try { quota = await consumeFeatureQuota(username, 'netflixPremium'); } catch(e) { return jsonResponse(res,e.statusCode || 500,{success:false,message:e.message}); }
       try {
         const poolRef = ref(db, 'netflixTokens');
@@ -8670,7 +8912,7 @@ const server = http.createServer(async (req, res) => {
         const entry = { id:historyId, username, link:String(assigned.link), timestamp:Date.now(), status:'generated', plan:'Premium', reused: reused };
         await set(ref(db, 'netflixHistory/' + username + '/' + historyId), entry);
         const u=await getUserFromDb(username); const used=u&&u.activatedEmails?u.activatedEmails.length:0; const total=u?Number(u.baseQuota||BASE_QUOTA)+Number(u.bonusQuota||0):quota.totalQuota;
-        return jsonResponse(res,200,{success:true,message:'Link Netflix Premium berhasil diberikan.',link:entry.link,history:entry,quotaInfo:{usedQuota:used,totalQuota:total,remainingRequests:Math.max(0,(total-used)*10)}});
+        return jsonResponse(res,200,{success:true,message:'Link Netflix Premium berhasil diberikan.',link:entry.link,result:{ plan:'Premium', link:entry.link, historyId:entry.id, reused:!!reused },history:entry,quotaInfo:{usedQuota:used,totalQuota:total,remainingRequests:Math.max(0,(total-used)*10)}});
       } catch(e) {
         try { await refillQuotaIfNeeded(username, quota.quotaEntry); } catch(ignore) {}
         console.error('[NETFLIX] generate error:',e && e.message);
@@ -8711,6 +8953,7 @@ const server = http.createServer(async (req, res) => {
       const token = parsedUrl.searchParams.get('token') || '';
       if (!username || !(await validateSessionToken(username, token))) return jsonResponse(res, 401, { success:false, message:'Sesi tidak valid. Silakan login ulang.' });
       if (currentServerStatus !== 'online') return jsonResponse(res, 503, { success:false, message:'Server offline!' });
+      if (!(await requireTurnstile(req, res, parsedUrl.searchParams.get('cf_token')))) return;
       let quota;
       try { quota = await consumeFeatureQuota(username, 'capcutPro'); }
       catch (e) { return jsonResponse(res, e.statusCode || 500, { success:false, message:e.message }); }
@@ -8718,11 +8961,11 @@ const server = http.createServer(async (req, res) => {
         const referral = String(parsedUrl.searchParams.get('referral') || 'referral').trim() || 'referral';
         const apiUrl = CAPCUT_API_URL + '?referral=' + encodeURIComponent(referral) + '&apikey=' + encodeURIComponent(CAPCUT_API_KEY);
         await externalJsonGet(apiUrl, 120000, 'Server sedang bermasalah, coba lagi nanti');
-        try { const oid = generateOrderId('CC'); await saveOrderToDb(oid, { orderId: oid, username, type: 'capcut', detail: 'CapCut Pro • referral ' + referral, result: 'CapCut Pro berhasil diproses', timestamp: Date.now(), quotaEntry: quota.quotaEntry }); } catch (e) {}
+        let capOid = null; try { const oid = generateOrderId('CC'); capOid = oid; await saveOrderToDb(oid, { orderId: oid, username, type: 'capcut', detail: 'CapCut Pro • referral ' + referral, result: 'CapCut Pro berhasil diproses', timestamp: Date.now(), quotaEntry: quota.quotaEntry }); } catch (e) {}
         const u = await getUserFromDb(username);
         const used = u && u.activatedEmails ? u.activatedEmails.length : 0;
         const total = u ? Number(u.baseQuota || BASE_QUOTA) + Number(u.bonusQuota || 0) : quota.totalQuota;
-        jsonResponse(res, 200, { success:true, message:'CapCut Pro berhasil diproses.', quotaInfo:{ usedQuota:used, totalQuota:total, remainingRequests:Math.max(0,(total-used)*10) } });
+        jsonResponse(res, 200, { success:true, message:'CapCut Pro berhasil diproses.', orderId: capOid, result: { referral, orderId: capOid }, quotaInfo:{ usedQuota:used, totalQuota:total, remainingRequests:Math.max(0,(total-used)*10) } });
       } catch (apiErr) {
         let refilled = false;
         try { refilled = await refillQuotaIfNeeded(username, quota.quotaEntry); } catch (e) {}
@@ -8751,6 +8994,7 @@ const server = http.createServer(async (req, res) => {
       if (!requester || !(await validateSessionToken(requester, token)))
         return jsonResponse(res, 401, { success:false, message:'Sesi tidak valid. Silakan login ulang.' });
       if (currentServerStatus !== 'online') return jsonResponse(res, 503, { success:false, message:'Server offline!' });
+      if (!(await requireTurnstile(req, res, payload.cfToken))) return;
       const serviceKey = parsedUrl.pathname === '/api/instagram-likes' ? 'likes' : (payload.service || 'likes');
       if (!INSTAGRAM_SERVICES[serviceKey])
         return jsonResponse(res, 400, { success:false, message:'Layanan Instagram tidak dikenal.' });
@@ -8791,8 +9035,10 @@ const server = http.createServer(async (req, res) => {
       const rollbackSuntikDaily = async () => { if (!dailyConsumed) return; dailyConsumed = false; try { await decSuntikSosmedDailyUsage(requester); } catch(e) {} };
       try {
         const upstreamResult = await requestLeofameInstagramService(serviceKey, target, quantity, svc.useSpeed ? speed : -1);
+        let igOid = null;
         try {
           const oid = generateOrderId('IG');
+          igOid = oid;
           await saveOrderToDb(oid, {
             orderId: oid, username: requester, type: svc.orderType,
             detail: svc.label + ' • ' + quantity + ' ' + svc.unit + ' • ' + target,
@@ -8804,7 +9050,8 @@ const server = http.createServer(async (req, res) => {
         const used = u && u.activatedEmails ? u.activatedEmails.length : 0;
         const total = u ? Number(u.baseQuota || BASE_QUOTA) + Number(u.bonusQuota || 0) : quota.totalQuota;
         return jsonResponse(res, 200, {
-          success:true, service: serviceKey, message: 'Berhasil',
+          success:true, service: serviceKey, message: 'Berhasil', orderId: igOid,
+          result: { service: serviceKey, label: svc.label, target, quantity, unit: svc.unit, orderId: igOid },
           quotaInfo:{ usedQuota:used, totalQuota:total, remainingRequests:Math.max(0,(total-used)*10) }
         });
       } catch (apiErr) {
@@ -8876,6 +9123,7 @@ const server = http.createServer(async (req, res) => {
       const requester = String(payload.username || '').toLowerCase(), token = String(payload.token || '');
       if (!requester || !(await validateSessionToken(requester, token))) return jsonResponse(res,401,{success:false,message:'Sesi tidak valid. Silakan login ulang.'});
       if (currentServerStatus !== 'online') return jsonResponse(res,503,{success:false,message:'Server offline!'});
+      if (!(await requireTurnstile(req, res, payload.cfToken))) return;
       const channelUrl = String(payload.url || '').trim();
       const emojiInput = String(payload.emojis || '❤️ 👍').trim() || '❤️ 👍';
       try { parseChannelPostUrl(channelUrl); } catch(e) { return jsonResponse(res,400,{success:false,message:e.message || 'URL saluran tidak valid.'}); }
@@ -8937,6 +9185,7 @@ const server = http.createServer(async (req, res) => {
         }
         const oid = await saveHistory(true, 'Reaction berhasil dikirim ' + (result.emojis || []).join(' '), result.emojis, result.proxy);
         const out = { success:true, orderId:oid, emojis:result.emojis || [], channel:result.channel || null,
+          result: { orderId: oid, emojis: result.emojis || [], channel: result.channel || null, url: channelUrl },
           message: 'React WhatsApp berhasil dikirim. Limit Request terpakai 10 request.',
           quotaInfo: await buildQuotaInfo() };
         if (isAdminReq) { out.proxy = result.proxy || null; out.upstreamMessage = result.message || ''; }
@@ -8959,6 +9208,7 @@ const server = http.createServer(async (req, res) => {
       if (!requester || !(await validateSessionToken(requester, token)))
         return jsonResponse(res, 401, { success:false, message:'Sesi tidak valid. Silakan login ulang.' });
       if (currentServerStatus !== 'online') return jsonResponse(res, 503, { success:false, message:'Server offline!' });
+      if (!(await requireTurnstile(req, res, payload.cfToken))) return;
       const channelUrl = String(payload.url || '').trim();
       const optionNumber = String(payload.number || '').trim();
       const count = Number(payload.count === undefined ? 1 : payload.count);
@@ -8994,8 +9244,10 @@ const server = http.createServer(async (req, res) => {
           message:'Vote Saluran gagal: ' + publicErr(apiErr) + '. Limit Request tetap terpakai (tidak dikembalikan untuk fitur Vote Saluran).'
         });
       }
+      let cvOid = null;
       try {
         const oid = generateOrderId('CV');
+        cvOid = oid;
         await saveOrderToDb(oid, {
           orderId: oid, username: requester, type: 'channel-vote',
           detail: 'Vote Saluran • ' + result.successCount + '/' + result.requested + ' vote • opsi #' + optionNumber + ' • ' + channelUrl,
@@ -9023,6 +9275,8 @@ const server = http.createServer(async (req, res) => {
           ? 'Vote Saluran berhasil: ' + result.successCount + 'x suara terkirim untuk opsi #' + optionNumber + '. Limit Request tetap terpakai.'
           : 'Vote Saluran terkirim sebagian: ' + result.successCount + ' sukses, ' + result.failedCount + ' gagal/tidak terkonfirmasi. Limit Request tetap terpakai.',
         data: payloadData,
+        orderId: cvOid,
+        result: { orderId: cvOid, option: optionNumber, requested: result.requested, successCount: result.successCount, failedCount: result.failedCount, url: channelUrl },
         quotaInfo
       });
 
@@ -9046,7 +9300,8 @@ const server = http.createServer(async (req, res) => {
 
     } else if (parsedUrl.pathname === '/api/hd/upscale' && req.method === 'POST') {
       const body = await readBody(req);
-      const { username, image } = JSON.parse(body);
+      const { username, image, cfToken } = JSON.parse(body);
+      if (!(await requireTurnstile(req, res, cfToken))) return;
       const cleanUser = username ? String(username).toLowerCase() : '';
       await checkAndExpireBonusQuota(cleanUser);
       const userObj = await getUserFromDb(cleanUser);
@@ -9097,7 +9352,7 @@ const server = http.createServer(async (req, res) => {
       const orderId = generateOrderId('HD');
       await saveOrderToDb(orderId, { orderId, username: cleanUser, type: 'hd', detail: 'HD Foto • ' + Math.round(imgBuffer.length / 1024) + 'KB → ' + Math.round(upResult.buffer.length / 1024) + 'KB', result: 'Upscale berhasil', timestamp: now, quotaEntry });
       const afterDataUrl = 'data:' + upResult.contentType + ';base64,' + upResult.buffer.toString('base64');
-      jsonResponse(res, 200, { success: true, orderId, before: image, after: afterDataUrl, contentType: upResult.contentType, quotaInfo: { usedQuota: userObj.isAdmin || isVipActive ? usedQuota : usedQuota + 1, bonusQuota: userObj.bonusQuota || 0, totalQuota, isAdmin: userObj.isAdmin, isVip: isVipActive } });
+      jsonResponse(res, 200, { success: true, message: 'Foto berhasil di-HD-kan.', orderId, result: { orderId, contentType: upResult.contentType, sizeBeforeKB: Math.round(imgBuffer.length / 1024), sizeAfterKB: Math.round(upResult.buffer.length / 1024) }, before: image, after: afterDataUrl, contentType: upResult.contentType, quotaInfo: { usedQuota: userObj.isAdmin || isVipActive ? usedQuota : usedQuota + 1, bonusQuota: userObj.bonusQuota || 0, totalQuota, isAdmin: userObj.isAdmin, isVip: isVipActive } });
 
 
     } else if ((parsedUrl.pathname === '/api/transaction/create' || parsedUrl.pathname === '/api/transaction/upload-proof') && req.method === 'POST') {
@@ -9868,7 +10123,8 @@ const server = http.createServer(async (req, res) => {
 
     } else if (parsedUrl.pathname === '/api/auth' && req.method === 'POST') {
       const body = await readBody(req);
-      const { mode, username, password, deviceToken, pin } = JSON.parse(body);
+      const { mode, username, password, deviceToken, pin, cfToken } = JSON.parse(body);
+      if (!(await requireTurnstile(req, res, cfToken))) return;
       if (!username || !password) return jsonResponse(res, 400, { success: false, message: 'Username dan password wajib!' });
       const cleanUser = String(username).trim().toLowerCase();
       if (!cleanUser || /[.#$\[\]\/\s]/.test(cleanUser)) return jsonResponse(res, 400, { success: false, message: 'Username tidak boleh mengandung spasi atau karakter . # $ [ ] /' });
@@ -9928,7 +10184,8 @@ const server = http.createServer(async (req, res) => {
 
     } else if (parsedUrl.pathname === '/api/magiclink' && req.method === 'POST') {
       const body = await readBody(req);
-      const { username, email } = JSON.parse(body);
+      const { username, email, cfToken } = JSON.parse(body);
+      if (!(await requireTurnstile(req, res, cfToken))) return;
       const cleanUser = username ? username.toLowerCase() : '';
       await checkAndExpireBonusQuota(cleanUser);
       const userObj = await getUserFromDb(cleanUser);
@@ -9955,7 +10212,7 @@ const server = http.createServer(async (req, res) => {
         const result = { success: true, message: 'Magic link berhasil dikirim.' };
         const orderId = generateOrderId('AM');
         await saveOrderToDb(orderId, { orderId, username: cleanUser, type: 'am', detail: email, result: 'Magic link berhasil dikirim', timestamp: Date.now(), quotaEntry });
-        jsonResponse(res, 200, { success: true, orderId, message: 'Magic link berhasil dikirim.', quotaInfo: { usedQuota: userObj.activatedEmails.length, bonusQuota: userObj.bonusQuota, totalQuota: (userObj.baseQuota || BASE_QUOTA) + userObj.bonusQuota } });
+        jsonResponse(res, 200, { success: true, orderId, message: 'Magic link berhasil dikirim.', result: { action: 'magic-link', email, orderId }, quotaInfo: { usedQuota: userObj.activatedEmails.length, bonusQuota: userObj.bonusQuota, totalQuota: (userObj.baseQuota || BASE_QUOTA) + userObj.bonusQuota } });
       } catch (apiErr) {
         const refilled = await refillQuotaIfNeeded(cleanUser, quotaEntry);
         const refreshedUser = await getUserFromDb(cleanUser);
@@ -9978,7 +10235,7 @@ const server = http.createServer(async (req, res) => {
       // Limit request hanya terpakai saat mengirim magic link (/api/magiclink).
       try {
         await am.verif(verifyUrl, verifyEmail);
-        jsonResponse(res, 200, { success: true, message: 'Verifikasi berhasil!' });
+        jsonResponse(res, 200, { success: true, message: 'Verifikasi berhasil!', result: { action: 'verifikasi', email: verifyEmail } });
       } catch (apiErr) {
         jsonResponse(res, 200, { success: false, error: publicErr(apiErr, 'Verifikasi gagal') });
       }
