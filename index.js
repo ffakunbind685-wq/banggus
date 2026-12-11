@@ -95,15 +95,18 @@ const INSTAGRAM_TIMEOUT = 120000;
 const INSTAGRAM_SERVICES = {
   likes: {
     label: 'Instagram Likes', orderType: 'instagram-likes', unit: 'likes',
-    page: '/free-instagram-likes', mode: 'post', useSpeed: true, apiQuery: 'api=1'
+    page: '/free-instagram-likes', mode: 'post', useSpeed: true, apiQuery: 'api=1',
+    minQty: 1, maxQty: 1000, defaultQty: 20
   },
   followers: {
     label: 'Instagram Followers', orderType: 'instagram-followers', unit: 'followers',
-    page: '/free-instagram-followers', mode: 'username', useSpeed: false, apiQuery: 'api=1'
+    page: '/free-instagram-followers', mode: 'username', useSpeed: false, apiQuery: 'api=1',
+    minQty: 10, maxQty: 10, defaultQty: 10   // Followers: hanya boleh memesan 10
   },
   'likes-v2': {
     label: 'Instagram Likes v2', orderType: 'instagram-likes-v2', unit: 'likes',
-    page: '/free-instagram-likes', mode: 'post', useSpeed: true, apiQuery: 'api=1&vip=1'
+    page: '/free-instagram-likes', mode: 'post', useSpeed: true, apiQuery: 'api=1&vip=1',
+    minQty: 10, maxQty: 20, defaultQty: 10   // Likes v2: pesan minimal 10, maksimal 20
   }
 };
 function getInstagramService(key) { return INSTAGRAM_SERVICES[key] || INSTAGRAM_SERVICES.likes; }
@@ -3858,7 +3861,7 @@ const htmlTemplate = `<!DOCTYPE html>
     <button onclick="switchView('generator')" data-nav="generator" class="nav-link active"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>Alight Motion</button>
     <button onclick="switchView('hdfoto')" data-nav="hdfoto" class="nav-link hd-nav"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>HD Foto<span class="badge badge-ok" style="margin-left:auto; font-size:9px; padding:1px 6px;">NEW</span></button>
     <button onclick="switchView('capcutpro')" data-nav="capcutpro" class="nav-link"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M8 5l4 14M12 5l4 14"/></svg>CapCut Pro<span id="capcut-nav-badge" class="badge badge-ok" style="margin-left:auto; font-size:9px; padding:1px 6px;">PRO</span></button>
-    <button onclick="switchView('instagramLikes')" data-nav="instagramLikes" class="nav-link"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="5"/><circle cx="12" cy="12" r="4"/><circle cx="17.5" cy="6.5" r="1"/></svg>Suntik Sosmed<span class="badge badge-info" style="margin-left:auto;font-size:9px;padding:1px 6px;">5 Layanan</span></button>
+    <button onclick="switchView('instagramLikes')" data-nav="instagramLikes" class="nav-link"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="5"/><circle cx="12" cy="12" r="4"/><circle cx="17.5" cy="6.5" r="1"/></svg>Suntik Sosmed<span class="badge badge-info" style="margin-left:auto;font-size:9px;padding:1px 6px;">3 Layanan</span></button>
     <button onclick="switchView('channelVote')" data-nav="channelVote" class="nav-link"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="6" y1="20" x2="6" y2="12"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="18" y1="20" x2="18" y2="16"/><line x1="2" y1="20" x2="22" y2="20"/></svg>Vote Saluran<span class="badge badge-info" style="margin-left:auto;font-size:9px;padding:1px 6px;">NEW</span></button>
     <button onclick="switchView('whatsappReact')" data-nav="whatsappReact" class="nav-link"><span style="font-size:16px;">💬</span> React WhatsApp<span class="badge badge-info" style="margin-left:auto;font-size:9px;padding:1px 6px;">NEW</span></button>
     <button onclick="switchView('netflixPremium')" data-nav="netflixPremium" class="nav-link"><span style="font-weight:900;color:#ff6670;font-size:17px;letter-spacing:-2px;margin-right:2px;">N</span>Netflix Premium<span class="badge badge-info" style="margin-left:auto;font-size:9px;padding:1px 6px;">NEW</span></button>
@@ -5071,9 +5074,9 @@ async function handleCapcutPro() {
 
 // ====== INSTAGRAM: Likes / Followers / Likes v2 (satu fitur, limit request akun yang sama) ======
 const IG_SERVICE_META = {
-  likes:      { label: 'Likes Instagram',      mode: 'post',     targetLabel: 'URL Postingan Instagram *', targetPh: 'https://www.instagram.com/p/...', qtyLabel: 'Jumlah Likes',     qtyMax: 100, btn: 'Kirim Likes Instagram',     loading: 'Memproses Likes Instagram...' },
-  followers:  { label: 'Followers Instagram', mode: 'username', targetLabel: 'Username Instagram *',       targetPh: 'username (tanpa @)',              qtyLabel: 'Jumlah Followers', qtyMax: 100, btn: 'Kirim Followers Instagram', loading: 'Memproses Followers Instagram...' },
-  'likes-v2': { label: 'Likes Instagram v2',   mode: 'post',     targetLabel: 'URL Postingan Instagram *', targetPh: 'https://www.instagram.com/p/...', qtyLabel: 'Jumlah Likes',     qtyMin: 1, qtyMax: 100, btn: 'Kirim Likes Instagram v2',  loading: 'Memproses Likes Instagram v2...' }
+  likes:      { label: 'Likes Instagram',      mode: 'post',     targetLabel: 'URL Postingan Instagram *', targetPh: 'https://www.instagram.com/p/...', qtyLabel: 'Jumlah Likes',     qtyMin: 1, qtyMax: 100, qtyDefault: 20, qtyHint: 'Jumlah sesuai batas layanan Leofame.', btn: 'Kirim Likes Instagram',     loading: 'Memproses Likes Instagram...' },
+  followers:  { label: 'Followers Instagram', mode: 'username', targetLabel: 'Username Instagram *',       targetPh: 'username (tanpa @)',              qtyLabel: 'Jumlah Followers', qtyMin: 10, qtyMax: 10, qtyDefault: 10, qtyHint: 'Hanya boleh memesan: 10 followers. Username akun harus publik (tanpa kata sandi).', btn: 'Kirim Followers Instagram', loading: 'Memproses Followers Instagram...' },
+  'likes-v2': { label: 'Likes Instagram v2',   mode: 'post',     targetLabel: 'URL Postingan Instagram *', targetPh: 'https://www.instagram.com/p/...', qtyLabel: 'Jumlah Likes',     qtyMin: 10, qtyMax: 20, qtyDefault: 10, qtyHint: 'Pesan Minimal: 10, Pesan Maksimal: 20.', btn: 'Kirim Likes Instagram v2',  loading: 'Memproses Likes Instagram v2...' }
 };
 function currentIgServiceKey() {
   const sel = document.getElementById('ig-service');
@@ -5091,8 +5094,8 @@ function onInstagramServiceChange() {
   if (labelEl) labelEl.innerText = meta.targetLabel;
   if (input) { input.placeholder = meta.targetPh; input.value = ''; input.type = meta.mode === 'post' ? 'url' : 'text'; input.autocomplete = meta.mode === 'post' ? 'url' : 'off'; }
   if (qLabel) qLabel.innerText = meta.qtyLabel;
-  if (qInput) { qInput.min = meta.qtyMin || 1; qInput.max = meta.qtyMax; qInput.value = meta.qtyMin === meta.qtyMax ? String(meta.qtyMin) : String(Math.max(meta.qtyMin || 1, Math.min(Number(qInput.value || 20), meta.qtyMax))); }
-  if (qHint) qHint.innerText = (meta.mode === 'username' ? 'Username akun harus publik (tanpa kata sandi).' : 'Jumlah sesuai batas layanan Leofame.');
+  if (qInput) { qInput.min = meta.qtyMin || 1; qInput.max = meta.qtyMax; qInput.value = String(meta.qtyDefault || meta.qtyMin || 20); qInput.readOnly = meta.qtyMin === meta.qtyMax; }
+  if (qHint) qHint.innerText = meta.qtyHint || 'Jumlah sesuai batas layanan Leofame.';
   if (speedWrap) speedWrap.style.display = meta.mode === 'post' ? '' : 'none';
   loadInstagramLikesAccess();
 }
@@ -5139,7 +5142,7 @@ async function handleInstagramService() {
     if (!/^https?:\\/\\/(www\\.)?instagram\\.com\\/(p|reel|reels|tv)\\/[A-Za-z0-9_-]+\\/?/i.test(target))
       return showToast('Masukkan URL postingan Instagram yang valid dan publik.', 'error');
     if (!Number.isInteger(quantity) || quantity < (meta.qtyMin || 1) || quantity > meta.qtyMax)
-      return showToast('Jumlah likes harus antara ' + (meta.qtyMin || 1) + ' sampai ' + meta.qtyMax + '.', 'error');
+      return showToast(meta.qtyMin === meta.qtyMax ? 'Hanya boleh memesan ' + meta.qtyMin + ' likes.' : 'Jumlah likes harus antara ' + (meta.qtyMin || 1) + ' sampai ' + meta.qtyMax + '.', 'error');
     if (![-1, 0, 1].includes(speed)) return showToast('Speed tidak valid.', 'error');
   } else {
     const uname = target.replace(/^@+/, '')
@@ -5149,7 +5152,7 @@ async function handleInstagramService() {
     if (!/^[A-Za-z0-9._]{1,30}$/.test(uname))
       return showToast('Masukkan username Instagram yang valid (tanpa @, akun publik).', 'error');
     if (!Number.isInteger(quantity) || quantity < (meta.qtyMin || 1) || quantity > meta.qtyMax)
-      return showToast('Jumlah followers harus antara ' + (meta.qtyMin || 1) + ' sampai ' + meta.qtyMax + '.', 'error');
+      return showToast(meta.qtyMin === meta.qtyMax ? 'Hanya boleh memesan ' + meta.qtyMin + ' followers.' : 'Jumlah followers harus antara ' + (meta.qtyMin || 1) + ' sampai ' + meta.qtyMax + '.', 'error');
   }
   const btn = document.getElementById('btn-instagram-likes');
   const loading = document.getElementById('ig-loading');
@@ -8762,12 +8765,13 @@ const server = http.createServer(async (req, res) => {
         if (!/^https?:\/\/(www\.)?instagram\.com\/(p|reel|reels|tv)\/[A-Za-z0-9_-]+\/?/i.test(target))
           return jsonResponse(res, 400, { success:false, message:'URL postingan Instagram tidak valid.' });
       }
-      const quantity = Number(payload.quantity || 20);
+      const minQty = svc.minQty, maxQty = svc.maxQty;
+      const quantity = Number(payload.quantity || svc.defaultQty);
       const speed = Number(payload.speed === undefined ? -1 : payload.speed);
-      const minQty = 1;
-      const maxQty = svc.mode === 'username' ? 100 : 1000;
       if (!Number.isInteger(quantity) || quantity < minQty || quantity > maxQty)
-        return jsonResponse(res, 400, { success:false, message:'Jumlah ' + svc.unit + ' tidak valid (' + minQty + '-' + maxQty + ').' });
+        return jsonResponse(res, 400, { success:false, message: minQty === maxQty
+          ? svc.label + ' hanya boleh memesan ' + minQty + ' ' + svc.unit + '.'
+          : 'Jumlah ' + svc.unit + ' tidak valid (minimal ' + minQty + ', maksimal ' + maxQty + ').' });
       if (svc.useSpeed && ![-1, 0, 1].includes(speed))
         return jsonResponse(res, 400, { success:false, message:'Speed tidak valid.' });
       const requesterObj = await getUserFromDb(requester);
