@@ -4722,6 +4722,7 @@ function apiRespObj(d, feature, type) {
   var t = d.type || type; if (t) out.type = t;
   Object.keys(d).forEach(function(k) {
     if (k === 'status' || k === 'creator' || k === 'feature' || k === 'type' || k === 'success') return;
+    if (k === 'proxy') return; // info proxy tidak pernah ditampilkan
     out[k] = d[k];
   });
   return out;
@@ -9126,7 +9127,7 @@ const server = http.createServer(async (req, res) => {
         const result = await inspectChannel(String(payload.url || '').trim());
         if (!result.success || !result.channel) return jsonResponse(res, 502, { success:false, message:'Informasi saluran tidak dapat diambil. Periksa kembali link saluran.' });
         const out = { success:true, channel:result.channel, url:result.url };
-        if (checkerIsAdmin && result.proxy) out.proxy = result.proxy; // hanya admin
+        // Info proxy tidak dikirim di respon (disembunyikan dari semua user).
         return jsonResponse(res, 200, out);
       } catch(e) { return jsonResponse(res,400,{success:false,message:whatsappReactPublicMessage(e.message, checkerIsAdmin, 'Saluran tidak dapat diperiksa saat ini. Silakan coba lagi nanti.')}); }
 
@@ -9220,7 +9221,6 @@ const server = http.createServer(async (req, res) => {
           const oid = await saveHistory(false, 'Gagal: ' + rawMsg + (refilled ? ' (limit dikembalikan)' : ''), result.emojis, result.proxy);
           const out = { success:false, refilled, orderId:oid, quotaInfo:await buildQuotaInfo().catch(() => null),
             message: whatsappReactPublicMessage(rawMsg, isAdminReq, userFail) + (refilled ? ' Limit Request dikembalikan.' : '') };
-          if (isAdminReq) out.proxy = result.proxy || null;
           return jsonResponse(res,502,out);
         }
         const oid = await saveHistory(true, 'Reaction berhasil dikirim ' + (result.emojis || []).join(' '), result.emojis, result.proxy);
@@ -9228,7 +9228,7 @@ const server = http.createServer(async (req, res) => {
           result: { orderId: oid, emojis: result.emojis || [], channel: result.channel || null, url: channelUrl },
           message: 'React WhatsApp berhasil dikirim. Limit Request terpakai 10 request.',
           quotaInfo: await buildQuotaInfo() };
-        if (isAdminReq) { out.proxy = result.proxy || null; out.upstreamMessage = result.message || ''; }
+        if (isAdminReq) { out.upstreamMessage = result.message || ''; }
         return jsonResponse(res,200,out);
       } catch(e) {
         let refilled = false; try { refilled = await refillQuotaIfNeeded(requester, quota.quotaEntry); } catch(ignore) {}
