@@ -73,7 +73,7 @@ const BASE_QUOTA = 2;
 // Maksimal 2x pemakaian per hari untuk SEMUA user (VIP TIDAK bisa bypass batas ini).
 // Admin panel tetap tanpa batas, mengikuti kebijakan fitur lain. Reset otomatis tiap pukul 00:00 WIB.
 const WHATSAPP_REACT_DAILY_LIMIT = 2;
-// Batas harian seluruh layanan SUNTIK SOSMED (Likes/Followers), termasuk akun VIP.
+// Batas harian seluruh layanan Suntik Sosmed (Likes/Followers), termasuk akun VIP.
 const SUNTIK_SOSMED_DAILY_LIMIT = 2;
 
 // ====== FITUR CAPCUT PRO ======
@@ -307,7 +307,7 @@ async function decWaReactDailyUsage(username) {
   return getWaReactDailyUsage(username);
 }
 
-// Pemakaian harian SUNTIK SOSMED memakai zona WIB dan reset otomatis pukul 00.00.
+// Pemakaian harian Suntik Sosmed memakai zona WIB dan reset otomatis pukul 00.00.
 async function getSuntikSosmedDailyUsage(username) {
   const snap = await get(child(ref(db), 'usageDaily/' + username + '/suntikSosmed'));
   const row = snap.exists() ? snap.val() : {};
@@ -341,7 +341,7 @@ async function decSuntikSosmedDailyUsage(username) {
 // Ambil token CSRF + cookie sesi dari halaman layanan Leofame, lalu kirim permintaan
 // sesuai layanan yang dipilih (likes / followers / likes v2). Struktur form semua layanan
 // sama: token, timezone_offset, timezone_offset_2, free_link, quantity (dan speed untuk likes).
-async function requestLeofameInstagramService(serviceKey, target, quantity, speed) {
+async function requestLeofameInstagramOnce(serviceKey, target, quantity, speed, proxy) {
   const svc = getInstagramService(serviceKey);
   const pageUrl = INSTAGRAM_BASE + svc.page;
   const page = await httpRequestBuffer(pageUrl, {
@@ -350,9 +350,9 @@ async function requestLeofameInstagramService(serviceKey, target, quantity, spee
       'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36',
       'Accept': 'text/html,application/json,*/*'
     },
-    timeout: INSTAGRAM_TIMEOUT
+    timeout: INSTAGRAM_TIMEOUT, proxy
   }, 3);
-  if (page.status < 200 || page.status >= 300) throw safeErr('Tidak dapat membuka layanan ' + svc.label + '.');
+  if (page.status < 200 || page.status >= 300) throw Object.assign(safeErr('Tidak dapat membuka layanan ' + svc.label + '.'), { retryable: true });
   const html = page.body.toString('utf8');
   const inputs = html.match(/<input\b[^>]*>/gi) || [];
   let token = null;
@@ -361,7 +361,7 @@ async function requestLeofameInstagramService(serviceKey, target, quantity, spee
     const m = input.match(/\bvalue\s*=\s*["']([^"']+)["']/i);
     if (m) { token = m[1]; break; }
   }
-  if (!token) throw safeErr('Token layanan ' + svc.label + ' tidak ditemukan.');
+  if (!token) throw Object.assign(safeErr('Token layanan ' + svc.label + ' tidak ditemukan.'), { retryable: true });
   const cookies = page.headers && page.headers['set-cookie'] ? page.headers['set-cookie'] : [];
   const cookieHeader = (Array.isArray(cookies) ? cookies : [cookies]).map(v => String(v).split(';')[0]).filter(Boolean).join('; ');
   const form = new URLSearchParams({
@@ -381,7 +381,7 @@ async function requestLeofameInstagramService(serviceKey, target, quantity, spee
       'Origin': INSTAGRAM_BASE, 'Referer': pageUrl,
       'Cookie': cookieHeader, 'X-Requested-With': 'XMLHttpRequest'
     },
-    body: formBody, timeout: INSTAGRAM_TIMEOUT
+    body: formBody, timeout: INSTAGRAM_TIMEOUT, proxy
   }, 3);
   const raw = response.body.toString('utf8');
   let data;
@@ -392,9 +392,38 @@ async function requestLeofameInstagramService(serviceKey, target, quantity, spee
   );
   if (response.status !== 200 || !data || explicitFail || !apiIsSuccess(response.status, data)) {
     console.error('[INSTAGRAM] Layanan menolak request (' + svc.label + '):', response.status, raw.slice(0, 400));
-    throw safeErr('Layanan ' + svc.label + ' gagal memproses permintaan. Coba lagi nanti.');
+    // Klasifikasi penyebab agar pesan ke user informatif (pesan mentah API eksternal tidak ditampilkan).
+    const failInfo = { upstreamStatus: response.status, upstreamRaw: raw.slice(0, 500), upstreamData: data };
+    const upMsg = String(data && typeof data === 'object' ? (data.error || data.message || data.msg || data.text || '') : '').toLowerCase();
+    const isHtml = !data && /<html|<!doctype|just a moment|cloudflare|captcha/i.test(raw);
+    if (isHtml || response.status === 403 || response.status === 429 || response.status === 503)
+      throw Object.assign(safeErr('Layanan ' + svc.label + ' sedang memblokir/membatasi server (proteksi anti-bot atau terlalu banyak request). Coba lagi beberapa menit lagi'), failInfo, { retryable: true });
+    if (/24\s*(hour|jam)|hours?|jam|wait|tunggu|cooldown|already|sudah|limit|again|lagi/.test(upMsg))
+      throw Object.assign(safeErr('Layanan ' + svc.label + ' menolak: akun/postingan ini baru saja diproses (cooldown 24 jam). Tunggu 24 jam atau gunakan akun Instagram lain'), failInfo);
+    if (/private|privat|not found|tidak ditemukan|invalid|tidak valid|username|link|url/.test(upMsg))
+      throw Object.assign(safeErr('Layanan ' + svc.label + ' menolak target. Pastikan akun/postingan Instagram bersifat publik dan input benar'), failInfo);
+    throw Object.assign(safeErr('Layanan ' + svc.label + ' gagal memproses permintaan (kode ' + response.status + '). Coba lagi nanti.'), failInfo);
   }
   return data;
+}
+
+const INSTAGRAM_PROXY_MAX_TRIES = 4;
+// Kirim lewat proxy bergilir. Jika proxy gagal tersambung atau IP-nya diblokir layanan, otomatis
+// coba proxy lain. Penolakan yang bukan soal IP (cooldown, target tidak valid) tidak diulang.
+async function requestLeofameInstagramService(serviceKey, target, quantity, speed) {
+  const proxies = nextInstagramProxies(INSTAGRAM_PROXY_MAX_TRIES);
+  if (!proxies.length) return requestLeofameInstagramOnce(serviceKey, target, quantity, speed, null);
+  let lastErr;
+  for (const proxy of proxies) {
+    try { return await requestLeofameInstagramOnce(serviceKey, target, quantity, speed, proxy); }
+    catch (e) {
+      lastErr = e;
+      const network = !e.isSafe;  // error jaringan/proxy/timeout (bukan penolakan layanan)
+      console.error('[INSTAGRAM] Percobaan via proxy ' + proxy.host + ':' + proxy.port + ' gagal:', e.message);
+      if (!(network || e.retryable)) break;
+    }
+  }
+  throw lastErr && lastErr.isSafe ? lastErr : safeErr('Semua proxy gagal tersambung ke layanan Instagram. Coba lagi nanti');
 }
 
 // ====== VOTE SALURAN: kirim satu vote ke polling saluran ======
@@ -2166,6 +2195,54 @@ setInterval(() => {
 }, 60 * 1000).unref();
 const HD_MAX_BYTES = 10 * 1024 * 1024;
 
+// ====== PROXY HTTP (CONNECT tunnel) UNTUK LAYANAN INSTAGRAM ======
+// Format: host:port:username:password. Bisa diganti lewat environment variable INSTAGRAM_PROXIES
+// (pisahkan dengan koma atau baris baru). Tanpa dependensi tambahan.
+const INSTAGRAM_PROXY_DEFAULT = [
+  '45.38.107.97:6014:qjzmkmou:zh86j4ufear8',
+  '198.23.243.226:6361:qjzmkmou:zh86j4ufear8',
+  '38.154.185.97:6370:qjzmkmou:zh86j4ufear8',
+  '198.46.161.42:5092:qjzmkmou:zh86j4ufear8',
+  '64.137.10.153:5803:qjzmkmou:zh86j4ufear8',
+  '104.164.49.38:7693:qjzmkmou:zh86j4ufear8',
+  '23.26.71.145:5628:qjzmkmou:zh86j4ufear8',
+  '104.239.107.47:5699:qjzmkmou:zh86j4ufear8',
+  '23.27.208.120:5830:qjzmkmou:zh86j4ufear8',
+  '23.229.19.94:8689:qjzmkmou:zh86j4ufear8'
+];
+function parseProxyList(raw) {
+  return String(raw || '').split(/[\s,]+/).map(x => x.trim()).filter(Boolean).map(line => {
+    const p = line.split(':');
+    if (p.length < 2 || !/^\d+$/.test(p[1])) return null;
+    return { host: p[0], port: Number(p[1]), user: p[2] || '', pass: p.slice(3).join(':') || '' };
+  }).filter(Boolean);
+}
+const INSTAGRAM_PROXIES = parseProxyList(process.env.INSTAGRAM_PROXIES || INSTAGRAM_PROXY_DEFAULT.join('\n'));
+let instagramProxyCursor = Math.floor(Math.random() * Math.max(1, INSTAGRAM_PROXIES.length));
+// Ambil urutan proxy bergilir (round-robin) supaya beban merata dan percobaan ulang memakai proxy lain.
+function nextInstagramProxies(count) {
+  const n = INSTAGRAM_PROXIES.length; if (!n) return [];
+  const out = [];
+  for (let i = 0; i < Math.min(count, n); i++) out.push(INSTAGRAM_PROXIES[(instagramProxyCursor + i) % n]);
+  instagramProxyCursor = (instagramProxyCursor + 1) % n;
+  return out;
+}
+function openProxyTunnel(proxy, host, port, timeoutMs) {
+  return new Promise((resolve, reject) => {
+    const headers = { Host: host + ':' + port, 'Proxy-Connection': 'keep-alive' };
+    if (proxy.user) headers['Proxy-Authorization'] = 'Basic ' + Buffer.from(proxy.user + ':' + proxy.pass).toString('base64');
+    const req = http.request({ host: proxy.host, port: proxy.port, method: 'CONNECT', path: host + ':' + port, headers, agent: false });
+    req.setTimeout(Math.min(timeoutMs || 30000, 30000), () => req.destroy(new Error('Proxy timeout')));
+    req.once('connect', (res, socket) => {
+      if (res.statusCode !== 200) { socket.destroy(); return reject(new Error('Proxy menolak tunnel (' + res.statusCode + ')')); }
+      socket.setTimeout(0);
+      resolve(socket);
+    });
+    req.once('error', reject);
+    req.end();
+  });
+}
+
 function httpRequestBuffer(urlStr, options, redirectsLeft) {
   return new Promise((resolve, reject) => {
     let u;
@@ -2178,6 +2255,20 @@ function httpRequestBuffer(urlStr, options, redirectsLeft) {
       path: u.pathname + u.search,
       headers: options.headers || {}
     };
+    if (options.proxy) {
+      const isTls = u.protocol !== 'http:';
+      const targetPort = Number(u.port) || (isTls ? 443 : 80);
+      const tunnelAgent = new (isTls ? https : http).Agent({ keepAlive: false });
+      reqOpts.agent = tunnelAgent;
+      tunnelAgent.createConnection = (_o, cb) => {
+        openProxyTunnel(options.proxy, u.hostname, targetPort, options.timeout || 120000).then((sock) => {
+          if (!isTls) return cb(null, sock);
+          const t = tls.connect({ socket: sock, servername: u.hostname });
+          t.once('secureConnect', () => cb(null, t));
+          t.once('error', (e) => { try { sock.destroy(); } catch (x) {} cb(e); });
+        }).catch(cb);
+      };
+    }
     const r = lib.request(reqOpts, (resp) => {
       if ([301, 302, 303, 307, 308].includes(resp.statusCode) && resp.headers.location && redirectsLeft > 0) {
         resp.resume();
@@ -2192,7 +2283,8 @@ function httpRequestBuffer(urlStr, options, redirectsLeft) {
           method: keepMethod ? (options.method || 'POST') : 'GET',
           headers: nextHeaders,
           body: keepMethod ? options.body : undefined,
-          timeout: options.timeout
+          timeout: options.timeout,
+          proxy: options.proxy
         }, redirectsLeft - 1));
       }
       const chunks = [];
@@ -2590,7 +2682,7 @@ const FEATURE_ROUTES = [
     api: ['/api/hd/check-quota', '/api/hd/upscale'] },
   { id: 'capcutpro', name: 'CapCut Pro', path: '/capcut-pro', aliases: ['/capcut', '/capcutpro'],
     api: ['/api/capcut-pro'] },
-  { id: 'instagramLikes', name: 'SUNTIK SOSMED', path: '/instagram-likes', aliases: ['/ig-likes', '/instagramlikes', '/instagram', '/ig'],
+  { id: 'instagramLikes', name: 'Suntik Sosmed', path: '/instagram-likes', aliases: ['/ig-likes', '/instagramlikes', '/instagram', '/ig'],
     api: ['/api/instagram', '/api/instagram-likes', '/api/instagram/daily'] },
   { id: 'channelVote', name: 'Vote Saluran', path: '/vote-saluran', aliases: ['/vote-channel', '/votesaluran'],
     api: ['/api/channel-vote'] },
@@ -3766,7 +3858,7 @@ const htmlTemplate = `<!DOCTYPE html>
     <button onclick="switchView('generator')" data-nav="generator" class="nav-link active"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>Alight Motion</button>
     <button onclick="switchView('hdfoto')" data-nav="hdfoto" class="nav-link hd-nav"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>HD Foto<span class="badge badge-ok" style="margin-left:auto; font-size:9px; padding:1px 6px;">NEW</span></button>
     <button onclick="switchView('capcutpro')" data-nav="capcutpro" class="nav-link"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M8 5l4 14M12 5l4 14"/></svg>CapCut Pro<span id="capcut-nav-badge" class="badge badge-ok" style="margin-left:auto; font-size:9px; padding:1px 6px;">PRO</span></button>
-    <button onclick="switchView('instagramLikes')" data-nav="instagramLikes" class="nav-link"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="5"/><circle cx="12" cy="12" r="4"/><circle cx="17.5" cy="6.5" r="1"/></svg>SUNTIK SOSMED<span class="badge badge-info" style="margin-left:auto;font-size:9px;padding:1px 6px;">5 Layanan</span></button>
+    <button onclick="switchView('instagramLikes')" data-nav="instagramLikes" class="nav-link"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="5"/><circle cx="12" cy="12" r="4"/><circle cx="17.5" cy="6.5" r="1"/></svg>Suntik Sosmed<span class="badge badge-info" style="margin-left:auto;font-size:9px;padding:1px 6px;">5 Layanan</span></button>
     <button onclick="switchView('channelVote')" data-nav="channelVote" class="nav-link"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="6" y1="20" x2="6" y2="12"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="18" y1="20" x2="18" y2="16"/><line x1="2" y1="20" x2="22" y2="20"/></svg>Vote Saluran<span class="badge badge-info" style="margin-left:auto;font-size:9px;padding:1px 6px;">NEW</span></button>
     <button onclick="switchView('whatsappReact')" data-nav="whatsappReact" class="nav-link"><span style="font-size:16px;">💬</span> React WhatsApp<span class="badge badge-info" style="margin-left:auto;font-size:9px;padding:1px 6px;">NEW</span></button>
     <button onclick="switchView('netflixPremium')" data-nav="netflixPremium" class="nav-link"><span style="font-weight:900;color:#ff6670;font-size:17px;letter-spacing:-2px;margin-right:2px;">N</span>Netflix Premium<span class="badge badge-info" style="margin-left:auto;font-size:9px;padding:1px 6px;">NEW</span></button>
@@ -4207,11 +4299,11 @@ const htmlTemplate = `<!DOCTYPE html>
 
     <div id="section-instagramLikes" class="hide" style="display:flex;flex-direction:column;gap:10px;">
       <div class="card" style="padding:14px;border-color:rgba(236,72,153,.35);">
-        <div class="section-head" style="margin:0;">SUNTIK SOSMED</div>
+        <div class="section-head" style="margin:0;">Suntik Sosmed</div>
         <div id="ig-access-text" style="font-size:10.5px;color:var(--text-2);margin-top:3px;">Memuat akses...</div>
         <div id="ig-daily-count" style="font-size:11px;color:var(--text-1);margin-top:4px;">Pemakaian hari ini: —/2</div>
         <div style="margin-top:12px;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--bg-0);font-size:11px;color:var(--text-1);">
-          Pilih layanan SUNTIK SOSMED di bawah. <b>Batas harian 2x untuk setiap akun</b> (termasuk VIP), reset pukul 00.00 WIB. Setiap proses juga memakai limit request akun yang sama; proses gagal mengembalikan limit dan jatah harian.
+          Pilih layanan Suntik Sosmed di bawah. <b>Batas harian 2x untuk setiap akun</b> (termasuk VIP), reset pukul 00.00 WIB. Setiap proses juga memakai limit request akun yang sama; proses gagal mengembalikan limit dan jatah harian.
         </div>
         <div style="display:flex;flex-direction:column;gap:8px;margin-top:12px;">
           <div><label class="field-label">Layanan *</label>
@@ -5069,12 +5161,19 @@ async function handleInstagramService() {
       body: JSON.stringify({ username: loggedInUsername, token: localStorage.getItem('authToken') || '', service: key, target, quantity, speed })
     });
     const data = await res.json();
-    if (!data.success) throw new Error(data.message || meta.label + ' gagal diproses');
-    result.innerHTML = '<div style="padding:10px;border:1px solid rgba(34,197,94,.3);border-radius:8px;background:var(--ok-soft);font-size:12px;word-break:break-word;">' + escapeHtml(data.message || meta.label + ' berhasil diproses.') + '</div>';
+    if (!data.success) {
+      // Admin menerima detail error + respons JSON asli dari layanan; user biasa hanya "Gagal".
+      if (data.error) {
+        result.innerHTML = '<pre style=\"padding:10px;border:1px solid rgba(239,68,68,.35);border-radius:8px;background:rgba(239,68,68,.08);font-size:11px;white-space:pre-wrap;word-break:break-word;margin:0;\">' + escapeHtml(JSON.stringify(data.error, null, 2)) + '</pre>';
+        result.classList.remove('hide');
+      }
+      throw new Error(data.message || 'Gagal');
+    }
+    result.innerHTML = '<div style="padding:10px;border:1px solid rgba(34,197,94,.3);border-radius:8px;background:var(--ok-soft);font-size:12px;word-break:break-word;">' + escapeHtml(data.message || 'Berhasil') + '</div>';
     result.classList.remove('hide');
     if (data.quotaInfo) updateQuotaDisplay(data.quotaInfo);
-    showToast(meta.label + ' berhasil diproses!', 'success');
-  } catch (e) { showToast(e.message || meta.label + ' gagal', 'error'); }
+    showToast('Berhasil', 'success');
+  } catch (e) { showToast(e.message || 'Gagal', 'error'); }
   finally { loading.classList.add('hide'); btn.disabled = false; loadInstagramLikesAccess(); }
 }
 
@@ -5406,7 +5505,7 @@ async function loadAdminFeatureAccess() {
     const data = await res.json();
     if (!data.success) throw new Error(data.message || 'Gagal');
     const featureOrder = ['generator','hdfoto','capcutPro','instagramLikes','channelVote','whatsappReact','netflixPremium'];
-    const names = { generator:'Alight Motion Premium', hdfoto:'HD Foto', capcutPro:'CapCut Pro', instagramLikes:'SUNTIK SOSMED (Likes / Followers / Likes v2)', channelVote:'Vote Saluran', whatsappReact:'React WhatsApp', netflixPremium:'Netflix Premium' };
+    const names = { generator:'Alight Motion Premium', hdfoto:'HD Foto', capcutPro:'CapCut Pro', instagramLikes:'Suntik Sosmed (Likes / Followers / Likes v2)', channelVote:'Vote Saluran', whatsappReact:'React WhatsApp', netflixPremium:'Netflix Premium' };
     box.innerHTML = featureOrder.map(id => {
       const f = data.features[id] || {enabled:true,vipOnly:false};
       return '<div style="padding:9px;border:1px solid var(--line);border-radius:8px;background:var(--bg-0);"><div style="display:flex;justify-content:space-between;gap:8px;align-items:center;"><div><b>' + escapeHtml(names[id] || id) + '</b><div style="font-size:9.5px;color:var(--text-2);">Atur akses fitur user</div></div><span class="badge ' + (f.enabled ? 'badge-ok' : 'badge-err') + '">' + (f.enabled ? 'AKTIF' : 'MATI') + (f.vipOnly ? ' • VIP' : '') + '</span></div><div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;margin-top:8px;"><button class="btn btn-xs" onclick="saveFeatureAccess(\\'' + id + '\\',true,false)">Semua User</button><button class="btn btn-xs" onclick="saveFeatureAccess(\\'' + id + '\\',true,true)">VIP Saja</button><button class="btn btn-ghost btn-xs" onclick="saveFeatureAccess(\\'' + id + '\\',false,' + (!!f.vipOnly) + ')">Nonaktifkan</button></div></div>';
@@ -5512,7 +5611,7 @@ function renderMyOrders() {
   document.getElementById('my-orders-am').innerText = Number(amCount).toLocaleString('id-ID');
   if (filtered.length === 0) { container.innerHTML = '<p style="font-size:11px; color:var(--text-2); text-align:center; padding:12px; font-style:italic;">' + (search ? 'Tidak cocok' : 'Belum ada') + '</p>'; return; }
   container.innerHTML = filtered.map(o => {
-        const typeLabel = o.type === 'am' ? 'Alight Motion' : o.type === 'hd' ? 'HD Foto' : o.type === 'hdvideo' ? 'HD Video' : o.type === 'capcut' ? 'CapCut Pro' : o.type === 'ngl' ? 'NGL Spam' : o.type === 'instagram-likes' ? 'SUNTIK SOSMED • Instagram Likes' : o.type === 'instagram-followers' ? 'Instagram Followers' : o.type === 'instagram-likes-v2' ? 'Instagram Likes v2' : o.type === 'channel-vote' ? 'Vote Saluran' : o.type === 'whatsapp-react' ? 'React WhatsApp' : o.type === 'apk' ? 'APK Build' : 'Unknown';
+        const typeLabel = o.type === 'am' ? 'Alight Motion' : o.type === 'hd' ? 'HD Foto' : o.type === 'hdvideo' ? 'HD Video' : o.type === 'capcut' ? 'CapCut Pro' : o.type === 'ngl' ? 'NGL Spam' : o.type === 'instagram-likes' ? 'Suntik Sosmed • Instagram Likes' : o.type === 'instagram-followers' ? 'Instagram Followers' : o.type === 'instagram-likes-v2' ? 'Instagram Likes v2' : o.type === 'channel-vote' ? 'Vote Saluran' : o.type === 'whatsapp-react' ? 'React WhatsApp' : o.type === 'apk' ? 'APK Build' : 'Unknown';
     const typeBadge = o.type === 'am' ? 'badge-accent' : (o.type === 'hd' || o.type === 'hdvideo') ? 'badge-ok' : (o.type === 'instagram-likes' || o.type === 'instagram-followers' || o.type === 'instagram-likes-v2' || o.type === 'channel-vote' || o.type === 'whatsapp-react') ? 'badge-info' : o.type === 'apk' ? 'badge-warn' : 'badge-muted';
     const timeStr = new Date(o.timestamp).toLocaleString('id-ID', { day:'2-digit', month:'short', year:'numeric', hour:'2-digit', minute:'2-digit' });
     return '<div class="hist-item">' +
@@ -5564,7 +5663,7 @@ function setAdminOrderFilter(filter) {
   renderAdminOrders();
 }
 
-const ADMIN_ORDER_LABELS = { 'am': 'Alight Motion', 'hd': 'HD Foto', 'hdvideo': 'HD Video', 'capcut': 'CapCut Pro', 'instagram-likes': 'SUNTIK SOSMED • Instagram Likes', 'instagram-followers': 'Instagram Followers', 'instagram-likes-v2': 'Instagram Likes v2', 'channel-vote': 'Vote Saluran', 'whatsapp-react': 'React WhatsApp' };
+const ADMIN_ORDER_LABELS = { 'am': 'Alight Motion', 'hd': 'HD Foto', 'hdvideo': 'HD Video', 'capcut': 'CapCut Pro', 'instagram-likes': 'Suntik Sosmed • Instagram Likes', 'instagram-followers': 'Instagram Followers', 'instagram-likes-v2': 'Instagram Likes v2', 'channel-vote': 'Vote Saluran', 'whatsapp-react': 'React WhatsApp' };
 
 // Gabungkan orderan + riwayat request jadi satu daftar. Request sukses yang sudah punya orderan
 // (user sama, jenis sama, selisih waktu < 2 menit) ditampilkan sekali saja lengkap dengan ID order-nya.
@@ -8675,7 +8774,7 @@ const server = http.createServer(async (req, res) => {
       const isAdminReq = !!(requesterObj && requesterObj.isAdmin);
       if (!isAdminReq) {
         const dailyUsage = await getSuntikSosmedDailyUsage(requester);
-        if (dailyUsage.count >= SUNTIK_SOSMED_DAILY_LIMIT) return jsonResponse(res,403,{success:false,message:'Limit harian SUNTIK SOSMED tercapai: maksimal ' + SUNTIK_SOSMED_DAILY_LIMIT + 'x per hari untuk semua user (VIP juga berlaku). Silakan coba lagi besok.'});
+        if (dailyUsage.count >= SUNTIK_SOSMED_DAILY_LIMIT) return jsonResponse(res,403,{success:false,message:'Limit harian Suntik Sosmed tercapai: maksimal ' + SUNTIK_SOSMED_DAILY_LIMIT + 'x per hari untuk semua user (VIP juga berlaku). Silakan coba lagi besok.'});
       }
       let quota;
       try { quota = await consumeFeatureQuota(requester, 'instagramLikes'); }
@@ -8683,7 +8782,7 @@ const server = http.createServer(async (req, res) => {
       let dailyConsumed = false;
       if (!isAdminReq) {
         try { await incSuntikSosmedDailyUsage(requester); dailyConsumed = true; }
-        catch(e) { console.error('[SUNTIK SOSMED DAILY] Gagal mencatat pemakaian:',e.message); }
+        catch(e) { console.error('[Suntik Sosmed DAILY] Gagal mencatat pemakaian:',e.message); }
       }
       const rollbackSuntikDaily = async () => { if (!dailyConsumed) return; dailyConsumed = false; try { await decSuntikSosmedDailyUsage(requester); } catch(e) {} };
       try {
@@ -8701,19 +8800,25 @@ const server = http.createServer(async (req, res) => {
         const used = u && u.activatedEmails ? u.activatedEmails.length : 0;
         const total = u ? Number(u.baseQuota || BASE_QUOTA) + Number(u.bonusQuota || 0) : quota.totalQuota;
         return jsonResponse(res, 200, {
-          success:true, service: serviceKey, message: svc.label + ' berhasil diproses.',
+          success:true, service: serviceKey, message: 'Berhasil',
           quotaInfo:{ usedQuota:used, totalQuota:total, remainingRequests:Math.max(0,(total-used)*10) }
         });
       } catch (apiErr) {
         let refilled = false;
         try { refilled = await refillQuotaIfNeeded(requester, quota.quotaEntry); } catch (e) {}
         await rollbackSuntikDaily();
-        return jsonResponse(res, 502, {
-          success:false, refilled, service: serviceKey,
-          message: refilled
-            ? svc.label + ' gagal: ' + publicErr(apiErr) + '. Limit Request dikembalikan.'
-            : svc.label + ' gagal: ' + publicErr(apiErr)
-        });
+        // User biasa hanya menerima "Gagal". Admin menerima detail error + respons JSON asli dari layanan.
+        const failBody = { success:false, service: serviceKey, message: 'Gagal' };
+        if (isAdminReq) {
+          failBody.refilled = refilled;
+          failBody.message = svc.label + ' gagal: ' + publicErr(apiErr) + (refilled ? '. Limit Request dikembalikan.' : '');
+          failBody.error = {
+            message: publicErr(apiErr),
+            upstreamStatus: apiErr && apiErr.upstreamStatus !== undefined ? apiErr.upstreamStatus : null,
+            upstreamResponse: apiErr && apiErr.upstreamData !== undefined && apiErr.upstreamData !== null ? apiErr.upstreamData : (apiErr && apiErr.upstreamRaw ? apiErr.upstreamRaw : null)
+          };
+        }
+        return jsonResponse(res, 502, failBody);
       }
 
     } else if (parsedUrl.pathname === '/api/whatsapp-channel-check' && req.method === 'POST') {
