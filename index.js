@@ -4062,6 +4062,7 @@ const htmlTemplate = `<!DOCTYPE html>
           <button onclick="clearHdPhoto()" class="btn btn-ghost">Reset</button>
         </div>
       </div>
+      <div id="hd-api-response" class="hide"></div>
       <div id="hd-loading" class="hide card" style="border-color:rgba(34,211,238,0.3);">
         <div style="display:flex; align-items:center; gap:10px; margin-bottom:10px;">
           <div style="width:34px; height:34px; border-radius:9px; background:rgba(34,211,238,0.12); display:flex; align-items:center; justify-content:center;">
@@ -4711,6 +4712,41 @@ function getCfToken() {
   });
 }
 // Dipakai di tiap aksi: mengembalikan token, atau null (dan menampilkan toast) bila gagal/dibatalkan.
+// ====== FORMAT RESPON JSON SERAGAM (client) ======
+// Menampilkan respon lengkap: status, creator, feature, type, lalu field lain (message, result, quotaInfo, dll).
+function apiRespObj(d, feature, type) {
+  d = d || {};
+  var ok = (typeof d.status === 'boolean') ? d.status : (d.success !== false && !d.error);
+  var out = { status: ok, creator: d.creator || 'banggus official' };
+  var f = d.feature || feature; if (f) out.feature = f;
+  var t = d.type || type; if (t) out.type = t;
+  Object.keys(d).forEach(function(k) {
+    if (k === 'status' || k === 'creator' || k === 'feature' || k === 'type' || k === 'success') return;
+    out[k] = d[k];
+  });
+  return out;
+}
+function apiRespText(d, feature, type) {
+  return JSON.stringify(apiRespObj(d, feature, type), function(k, v) {
+    if (typeof v === 'string' && v.length > 300) return '[' + v.length + ' karakter disembunyikan]';
+    return v;
+  }, 2);
+}
+function apiFailObj(message) { return { status: false, message: message || 'Gagal diproses.' }; }
+function apiRespBlockHtml(d, feature, type) {
+  return '<div class="card" style="padding:12px;margin-top:8px;"><div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:8px;"><div style="font-size:10px; font-weight:700; text-transform:uppercase; color:var(--text-1); letter-spacing:0.06em;">Response</div><button onclick="copyApiResp(this)" class="btn btn-ghost btn-xs">Copy</button></div><pre class="mono api-resp-pre" style="font-size:10.5px; color:var(--accent-text); white-space:pre-wrap; word-break:break-all; max-height:180px; overflow-y:auto; margin:0;">' + escapeHtml(apiRespText(d, feature, type)) + '</pre></div>';
+}
+function copyApiResp(btn) {
+  var card = btn && btn.closest ? btn.closest('.card') : null;
+  var pre = card ? card.querySelector('pre') : null;
+  if (!pre) return;
+  navigator.clipboard.writeText(pre.textContent).then(function() { showToast('Tersalin!', 'success'); });
+}
+function showApiResp(el, d, feature, type) {
+  if (!el) return;
+  el.innerHTML = apiRespBlockHtml(d, feature, type);
+  el.classList.remove('hide');
+}
 // ====== CLOUDFLARE INLINE (widget tampil langsung di halaman tiap fitur) ======
 // key: am, hd, cc, ig, cv, wr, nf, auth. Token sekali pakai: setelah diambil widget otomatis di-reset.
 var cfInline = {};
@@ -5208,12 +5244,11 @@ async function handleCapcutPro() {
     const url = '/api/capcut-pro?username=' + encodeURIComponent(loggedInUsername) + '&token=' + encodeURIComponent(token) + '&referral=' + encodeURIComponent(referral) + '&cf_token=' + encodeURIComponent(cfToken);
     const res = await fetch(url);
     const data = await res.json();
-    if (!data.success) throw new Error(data.message || 'CapCut Pro gagal diproses');
-    result.innerHTML = '<div style="padding:10px;border:1px solid rgba(34,197,94,.3);border-radius:8px;background:var(--ok-soft);font-size:12px;word-break:break-word;">' + escapeHtml(data.message || 'Berhasil diproses.') + '</div>';
-    result.classList.remove('hide');
+    showApiResp(result, data, 'CapCut Pro', 'capcut');
     if (data.quotaInfo) updateQuotaDisplay(data.quotaInfo);
+    if (!data.success) throw new Error(data.message || 'CapCut Pro gagal diproses');
     showToast('CapCut Pro berhasil diproses!', 'success');
-  } catch (e) { showToast(e.message || 'Gagal', 'error'); }
+  } catch (e) { if (result.classList.contains('hide')) showApiResp(result, apiFailObj(e.message), 'CapCut Pro', 'capcut'); showToast(e.message || 'Gagal', 'error'); }
   finally { loading.classList.add('hide'); btn.disabled = false; loadCapcutAccess(); }
 }
 
@@ -5311,19 +5346,11 @@ async function handleInstagramService() {
       body: JSON.stringify({ username: loggedInUsername, token: localStorage.getItem('authToken') || '', service: key, target, quantity, speed, cfToken })
     });
     const data = await res.json();
-    if (!data.success) {
-      // Admin menerima detail error + respons JSON asli dari layanan; user biasa hanya "Gagal".
-      if (data.error) {
-        result.innerHTML = '<pre style=\"padding:10px;border:1px solid rgba(239,68,68,.35);border-radius:8px;background:rgba(239,68,68,.08);font-size:11px;white-space:pre-wrap;word-break:break-word;margin:0;\">' + escapeHtml(JSON.stringify(data.error, null, 2)) + '</pre>';
-        result.classList.remove('hide');
-      }
-      throw new Error(data.message || 'Gagal');
-    }
-    result.innerHTML = '<div style="padding:10px;border:1px solid rgba(34,197,94,.3);border-radius:8px;background:var(--ok-soft);font-size:12px;word-break:break-word;">' + escapeHtml(data.message || 'Berhasil') + '</div>';
-    result.classList.remove('hide');
+    showApiResp(result, data, 'Suntik Sosmed', 'instagram');
     if (data.quotaInfo) updateQuotaDisplay(data.quotaInfo);
+    if (!data.success) throw new Error(data.message || 'Gagal');
     showToast('Berhasil', 'success');
-  } catch (e) { showToast(e.message || 'Gagal', 'error'); }
+  } catch (e) { if (result.classList.contains('hide')) showApiResp(result, apiFailObj(e.message), 'Suntik Sosmed', 'instagram'); showToast(e.message || 'Gagal', 'error'); }
   finally { loading.classList.add('hide'); btn.disabled = false; loadInstagramLikesAccess(); }
 }
 
@@ -5374,21 +5401,10 @@ async function handleChannelVote() {
     } catch (e) {
       data = { success:false, message:'Tidak dapat terhubung ke server Vote Saluran. Coba lagi beberapa saat.' };
     }
-    if (data.success) {
-      let extra = '';
-      if (data.data) extra = '<div style="font-size:10.5px;color:var(--text-2);margin-top:6px;">' + data.data.successCount + '/' + data.data.requested + ' vote terkirim · opsi #' + escapeHtml(String(data.data.option)) + '</div>';
-      result.innerHTML = '<div style="padding:10px;border:1px solid rgba(34,197,94,.3);border-radius:8px;background:var(--ok-soft);font-size:12px;word-break:break-word;">' + escapeHtml(data.message || 'Vote Saluran berhasil diproses.') + extra + '</div>';
-      result.classList.remove('hide');
-      if (data.quotaInfo) updateQuotaDisplay(data.quotaInfo);
-      showToast('Vote Saluran berhasil diproses!', 'success');
-    } else {
-      if (data.quotaInfo) updateQuotaDisplay(data.quotaInfo);
-      let extra = '';
-      if (data.data) extra = '<div style="font-size:10.5px;color:var(--text-2);margin-top:6px;">' + data.data.successCount + '/' + data.data.requested + ' vote terkirim · opsi #' + escapeHtml(String(data.data.option)) + '</div>';
-      result.innerHTML = '<div style="padding:10px;border:1px solid rgba(248,113,113,.3);border-radius:8px;background:var(--err-soft);font-size:12px;word-break:break-word;">' + escapeHtml(data.message || 'Vote Saluran gagal diproses.') + extra + '</div>';
-      result.classList.remove('hide');
-      showToast(data.message || 'Vote Saluran gagal', 'error', 4500);
-    }
+    showApiResp(result, data, 'Vote Saluran', 'channel-vote');
+    if (data.quotaInfo) updateQuotaDisplay(data.quotaInfo);
+    if (data.success) showToast('Vote Saluran berhasil diproses!', 'success');
+    else showToast(data.message || 'Vote Saluran gagal', 'error', 4500);
   } finally { loading.classList.add('hide'); btn.disabled = false; loadChannelVoteAccess(); }
 }
 
@@ -5443,14 +5459,15 @@ async function handleWhatsAppChannelCheck() {
   const url = String(document.getElementById('wr-url').value || '').trim();
   if (!url) return showToast('Masukkan URL postingan saluran WhatsApp.', 'error');
   const btn = document.getElementById('btn-wr-channel'), loading = document.getElementById('wr-loading');
-  btn.disabled = true; loading.textContent = 'Memeriksa informasi saluran...'; loading.classList.remove('hide');
+  btn.disabled = true; loading.textContent = 'Memeriksa informasi saluran...'; loading.classList.remove('hide'); document.getElementById('wr-result').classList.add('hide');
   try {
     const r = await fetch('/api/whatsapp-channel-check', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({...whatsappReactAuth(), url}) });
     const d = await r.json();
+    showApiResp(document.getElementById('wr-result'), d, 'React WhatsApp', 'whatsapp-react');
     if (!d.success) throw new Error(d.message || 'Gagal memeriksa saluran');
     const c = d.channel || {};
-    showWhatsAppReactResult(true, '<b>Informasi Saluran</b><br>Nama: ' + escapeHtml(c.name || '-') + '<br>Pengikut: ' + escapeHtml(String(c.subscribers ?? 0)) + '<br>Verifikasi: ' + escapeHtml(c.verification || 'UNVERIFIED') + '<br>Mode reaction: ' + escapeHtml(c.reactionMode || '-') + whatsappReactAdminProxyHtml(d.proxy) );
-  } catch(e) { showWhatsAppReactResult(false, escapeHtml(e.message || 'Pemeriksaan saluran gagal.')); }
+    if (false) showWhatsAppReactResult(true, '<b>Informasi Saluran</b><br>Nama: ' + escapeHtml(c.name || '-') + '<br>Pengikut: ' + escapeHtml(String(c.subscribers ?? 0)) + '<br>Verifikasi: ' + escapeHtml(c.verification || 'UNVERIFIED') + '<br>Mode reaction: ' + escapeHtml(c.reactionMode || '-') + whatsappReactAdminProxyHtml(d.proxy) );
+  } catch(e) { const _w = document.getElementById('wr-result'); if (_w.classList.contains('hide')) showApiResp(_w, apiFailObj(e.message || 'Pemeriksaan saluran gagal.'), 'React WhatsApp', 'whatsapp-react'); }
   finally { loading.classList.add('hide'); btn.disabled = false; }
 }
 async function handleWhatsAppReact() {
@@ -5461,16 +5478,16 @@ async function handleWhatsAppReact() {
   const cfToken = await askCfToken('wr');
   if (!cfToken) return;
   const btn = document.getElementById('btn-wr-send'), loading = document.getElementById('wr-loading');
-  btn.disabled = true; loading.textContent = 'Mengirim reaction WhatsApp...'; loading.classList.remove('hide');
+  btn.disabled = true; loading.textContent = 'Mengirim reaction WhatsApp...'; loading.classList.remove('hide'); document.getElementById('wr-result').classList.add('hide');
   try {
     const r = await fetch('/api/whatsapp-react', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({...whatsappReactAuth(), url, emojis, cfToken}) });
     const d = await r.json();
     if (d.quotaInfo) updateQuotaDisplay(d.quotaInfo);
-    if (!d.success) { const err = new Error(d.message || 'Reaction gagal dikirim'); err.proxy = d.proxy; err.orderId = d.orderId; throw err; }
-    showWhatsAppReactResult(true, escapeHtml(d.message || 'Reaction berhasil dikirim.') + '<br>Emoji: ' + escapeHtml((d.emojis || []).join(' ')) + (d.orderId ? '<br>ID Order: <span class="mono">' + escapeHtml(d.orderId) + '</span>' : '') + (isAdminUser && d.upstreamMessage ? '<br>Respon server: ' + escapeHtml(d.upstreamMessage) : '') + whatsappReactAdminProxyHtml(d.proxy));
+    showApiResp(document.getElementById('wr-result'), d, 'React WhatsApp', 'whatsapp-react');
+    if (!d.success) throw new Error(d.message || 'Reaction gagal dikirim');
     showToast('Reaction WhatsApp berhasil dikirim!', 'success');
     lastMyOrdersFetch = 0;
-  } catch(e) { showWhatsAppReactResult(false, escapeHtml(e.message || 'Reaction gagal.') + (e.orderId ? '<br>ID Order: <span class="mono">' + escapeHtml(e.orderId) + '</span>' : '') + whatsappReactAdminProxyHtml(e.proxy)); showToast(e.message || 'Reaction gagal', 'error', 4500); }
+  } catch(e) { const _w = document.getElementById('wr-result'); if (_w.classList.contains('hide')) showApiResp(_w, apiFailObj(e.message || 'Reaction gagal.'), 'React WhatsApp', 'whatsapp-react'); showToast(e.message || 'Reaction gagal', 'error', 4500); }
   finally { loading.classList.add('hide'); btn.disabled = false; loadWhatsAppReactAccess(); }
 }
 async function handleWhatsAppProxyCheck() {
@@ -5557,10 +5574,10 @@ async function handleNetflixGenerate() {
   btn.disabled=true; loading.classList.remove('hide'); result.classList.add('hide');
   try {
     const r=await fetch('/api/netflix/generate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(Object.assign(netflixAuthPayload(), { cfToken }))});
-    const d=await r.json(); if (!d.success) throw new Error(d.message || 'Generate gagal');
+    const d=await r.json(); if (!d.success) { const er = new Error(d.message || 'Generate gagal'); er.apiData = d; throw er; }
     result.innerHTML='<div style="padding:12px;border:1px solid rgba(34,197,94,.35);border-radius:10px;background:var(--ok-soft);"><div style="font-size:11px;font-weight:800;color:var(--ok);">Token berhasil diberikan</div><div class="mono" style="font-size:11px;word-break:break-all;margin-top:8px;">'+escapeHtml(d.link)+'</div><div style="display:flex;gap:7px;margin-top:10px;"><button class="btn btn-sm" data-link="'+escapeHtml(d.link).replace(/"/g,'&quot;')+'" onclick="copyNetflixLink(this.dataset.link)">Salin Link</button><a class="btn btn-ghost btn-sm" href="'+escapeHtml(d.link)+'" target="_blank" rel="noopener noreferrer" style="text-decoration:none;display:inline-flex;align-items:center;">Buka Link ↗</a></div></div>';
-    result.classList.remove('hide'); if (d.quotaInfo) updateQuotaDisplay(d.quotaInfo); showToast('Netflix Premium berhasil di-generate','success'); await loadNetflixHistory();
-  } catch(e) { result.innerHTML='<div style="padding:10px;border:1px solid rgba(248,113,113,.3);border-radius:8px;background:var(--err-soft);font-size:12px;">'+escapeHtml(e.message || 'Generate gagal')+'</div>'; result.classList.remove('hide'); showToast(e.message || 'Generate gagal','error'); }
+    result.insertAdjacentHTML('beforeend', apiRespBlockHtml(d, 'Netflix Premium', 'netflix')); result.classList.remove('hide'); if (d.quotaInfo) updateQuotaDisplay(d.quotaInfo); showToast('Netflix Premium berhasil di-generate','success'); await loadNetflixHistory();
+  } catch(e) { showApiResp(result, e.apiData || apiFailObj(e.message || 'Generate gagal'), 'Netflix Premium', 'netflix'); showToast(e.message || 'Generate gagal','error'); }
   finally { loading.classList.add('hide'); await loadNetflixAccess(); }
 }
 async function adminLoadNetflixStock() {
@@ -5988,6 +6005,7 @@ async function handleGenerateHd() {
   loadingEl.classList.remove('hide'); progressFill.style.width = '5%';
   statusText.innerText = 'Menyiapkan'; logText.innerText = 'Initializing...';
   document.getElementById('hd-result-container').classList.add('hide');
+  document.getElementById('hd-api-response').classList.add('hide');
   let pct = 10;
   if (hdProgressTimer) clearInterval(hdProgressTimer);
   hdProgressTimer = setInterval(function() { pct = Math.min(90, pct + 3); progressFill.style.width = pct + '%'; }, 1200);
@@ -5999,6 +6017,7 @@ async function handleGenerateHd() {
     statusText.innerText = 'Meng-HD-kan foto...'; logText.innerText = 'Uploading & upscaling...';
     const genRes = await fetch('/api/hd/upscale', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ username: loggedInUsername, image: hdSelectedDataUrl, fileName: hdSelectedFileName, cfToken }) });
     const genData = await genRes.json();
+    showApiResp(document.getElementById('hd-api-response'), genData, 'HD Foto', 'hd');
     if (genData.success && genData.after) {
       progressFill.style.width = '100%'; statusText.innerText = 'Berhasil!'; logText.innerText = 'Success';
       hdResultDataUrl = genData.after;
@@ -6022,6 +6041,7 @@ async function handleGenerateHd() {
     }
   } catch (err) {
     statusText.innerText = 'Gagal'; logText.innerText = err.message;
+    { const _h = document.getElementById('hd-api-response'); if (_h.classList.contains('hide')) showApiResp(_h, apiFailObj(err.message), 'HD Foto', 'hd'); }
     if (!err.message.includes('dikembalikan')) showToast(err.message, 'error');
     setTimeout(() => loadingEl.classList.add('hide'), 3000);
   } finally {
@@ -6325,16 +6345,24 @@ checkSavedSession();
 async function handleRedeemCodeMain() {
   const code = document.getElementById('redeem-code-input-main').value.trim().toUpperCase();
   if (!code) return showToast('Masukkan kode!', 'error');
+  const resultBox = document.getElementById('result-box');
+  const resultText = document.getElementById('result-text');
   try {
     const res = await fetch('/api/redeem', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ username: loggedInUsername, code }) });
     const data = await res.json();
+    currentResultText = apiRespText(data, 'Redeem Kode', 'redeem');
+    resultText.innerText = currentResultText; resultBox.classList.remove('hide');
     if (data.success) {
       showToast(data.message, 'success');
       document.getElementById('redeem-code-input-main').value = '';
       updateQuotaDisplay(data);
       loadVerifiedEmails(true); loadActiveRedeems(true);
     } else showToast(data.message, 'error');
-  } catch(e) { showToast('Gagal', 'error'); }
+  } catch(e) {
+    currentResultText = apiRespText(apiFailObj(e.message || 'Gagal'), 'Redeem Kode', 'redeem');
+    resultText.innerText = currentResultText; resultBox.classList.remove('hide');
+    showToast('Gagal', 'error');
+  }
 }
 
 async function loadActiveRedeems(force = false) {
@@ -8023,7 +8051,7 @@ async function handleSendEmail() {
     const data = await res.json();
     if (data.success) {
       sendText.innerText = 'Kirim Magic Link';
-      currentResultText = '' + (data.message || 'Magic link berhasil dikirim.');
+      currentResultText = apiRespText(data, 'Alight Motion', 'am');
       resultText.innerText = currentResultText;
       if (data.orderId) showToast('Order ID: ' + data.orderId, 'order', 5000);
       else showToast('Magic link terkirim!', 'success');
@@ -8031,7 +8059,7 @@ async function handleSendEmail() {
       loadVerifiedEmails(true);
     } else {
       sendText.innerText = 'Kirim Magic Link';
-      currentResultText = 'Error: ' + data.message;
+      currentResultText = apiRespText(data, 'Alight Motion', 'am');
       resultText.innerText = currentResultText;
       if (data.refilled) showToast(data.message || 'Gagal! Limit Request dikembalikan.', 'error', 4000);
       else showToast(data.message, 'error');
@@ -8040,7 +8068,7 @@ async function handleSendEmail() {
     }
   } catch (err) {
     sendText.innerText = 'Kirim Magic Link';
-    currentResultText = 'Error: ' + err.message;
+    currentResultText = apiRespText(apiFailObj(err.message), 'Alight Motion', 'am');
     resultText.innerText = currentResultText;
     showToast('Gagal kirim', 'error');
   } finally { btn.disabled = false; }
@@ -8059,16 +8087,16 @@ async function handleActivate() {
     const res = await fetch('/api/verif', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ url: magicUrl, email: verifEmail, username: loggedInUsername }) });
     const data = await res.json();
     if (data.success) {
-      currentResultText = '' + (data.message || 'Verifikasi berhasil!');
+      currentResultText = apiRespText(data, 'Alight Motion', 'am');
       resultText.innerText = currentResultText;
       showToast('Verifikasi berhasil!', 'success');
     } else {
-      currentResultText = '' + (data.error || data.message || 'Verifikasi gagal.');
+      currentResultText = apiRespText(data, 'Alight Motion', 'am');
       resultText.innerText = currentResultText;
       showToast(data.error || data.message || 'Verifikasi gagal', 'error');
     }
   } catch (err) {
-    currentResultText = 'Error: ' + err.message;
+    currentResultText = apiRespText(apiFailObj(err.message), 'Alight Motion', 'am');
     resultText.innerText = currentResultText;
     showToast('Gagal verifikasi', 'error');
   }
@@ -8244,6 +8272,7 @@ const API_CREATOR = 'banggus official';
 // Penanda fitur per endpoint: tiap respon fitur membawa nama fitur & tipe-nya.
 const API_FEATURE_MAP = {
   '/api/magiclink':               { feature: 'Alight Motion',    type: 'am' },
+  '/api/redeem':                  { feature: 'Redeem Kode',      type: 'redeem' },
   '/api/verif':                   { feature: 'Alight Motion',    type: 'am' },
   '/api/hd/upscale':              { feature: 'HD Foto',          type: 'hd' },
   '/api/hd/check-quota':          { feature: 'HD Foto',          type: 'hd' },
@@ -10228,7 +10257,7 @@ const server = http.createServer(async (req, res) => {
         const refilled = await refillQuotaIfNeeded(cleanUser, quotaEntry);
         const refreshedUser = await getUserFromDb(cleanUser);
         const refreshedUsed = refreshedUser.activatedEmails ? refreshedUser.activatedEmails.length : 0;
-        jsonResponse(res, 500, { success: false, refilled, message: refilled ? 'Generate gagal: ' + publicErr(apiErr, 'Magic link gagal dikirim') + '. Limit Request dikembalikan.' : 'Generate gagal: ' + publicErr(apiErr, 'Magic link gagal dikirim'), quotaInfo: { usedQuota: refreshedUsed, bonusQuota: userObj.bonusQuota || 0, totalQuota: (userObj.baseQuota || BASE_QUOTA) + (userObj.bonusQuota || 0) } });
+        jsonResponse(res, 500, { success: false, refilled, result: { action: 'magic-link', email }, message: refilled ? 'Generate gagal: ' + publicErr(apiErr, 'Magic link gagal dikirim') + '. Limit Request dikembalikan.' : 'Generate gagal: ' + publicErr(apiErr, 'Magic link gagal dikirim'), quotaInfo: { usedQuota: refreshedUsed, bonusQuota: userObj.bonusQuota || 0, totalQuota: (userObj.baseQuota || BASE_QUOTA) + (userObj.bonusQuota || 0) } });
       }
 
     } else if (parsedUrl.pathname === '/api/verif' && req.method === 'POST') {
