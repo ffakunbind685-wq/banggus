@@ -3921,6 +3921,7 @@ const htmlTemplate = `<!DOCTYPE html>
           <p style="font-size:10.5px; color:var(--warn); margin:0;">1 perangkat hanya bisa mendaftar 1 akun</p>
         </div>
       </div>
+      <div class="cf-inline" style="display:flex;flex-direction:column;align-items:center;gap:6px;margin:0;"><div id="cf-box-auth" style="display:flex;justify-content:center;min-height:65px;width:100%;overflow:hidden;"></div><div id="cf-hint-auth" style="font-size:11px;color:var(--text-2);text-align:center;">Selesaikan verifikasi Cloudflare di atas.</div></div>
       <button onclick="handleAuthAction()" id="auth-submit-btn" class="btn"><span id="auth-btn-text">Masuk</span></button>
     </div>
 
@@ -3972,6 +3973,7 @@ const htmlTemplate = `<!DOCTYPE html>
           <div class="section-head">Kirim Magic Link</div>
           <input type="email" id="target-email" placeholder="target@gmail.com" class="inp">
         </div>
+        <div class="cf-inline" style="display:flex;flex-direction:column;align-items:center;gap:6px;margin:0;"><div id="cf-box-am" style="display:flex;justify-content:center;min-height:65px;width:100%;overflow:hidden;"></div><div id="cf-hint-am" style="font-size:11px;color:var(--text-2);text-align:center;">Selesaikan verifikasi Cloudflare di atas.</div></div>
         <button id="btn-send" onclick="handleSendEmail()" class="btn"><span id="send-text">Kirim Magic Link</span></button>
         <div class="divider"></div>
         <div>
@@ -4054,6 +4056,7 @@ const htmlTemplate = `<!DOCTYPE html>
           </div>
         </label>
         <input type="file" id="hd-file-input" accept="image/png,image/jpeg,image/webp" onchange="handleHdFileSelect(event)" style="display:none;">
+        <div class="cf-inline" style="display:flex;flex-direction:column;align-items:center;gap:6px;margin:0 0 8px;"><div id="cf-box-hd" style="display:flex;justify-content:center;min-height:65px;width:100%;overflow:hidden;"></div><div id="cf-hint-hd" style="font-size:11px;color:var(--text-2);text-align:center;">Selesaikan verifikasi Cloudflare di atas.</div></div>
         <div style="display:flex; gap:8px;">
           <button id="btn-generate-hd" onclick="handleGenerateHd()" class="btn btn-hd" style="flex:1;" disabled><span id="hd-btn-text">Generate HD</span></button>
           <button onclick="clearHdPhoto()" class="btn btn-ghost">Reset</button>
@@ -4302,6 +4305,7 @@ const htmlTemplate = `<!DOCTYPE html>
           <div style="font-size:11px;color:var(--text-1);">Fitur ini menggunakan <b>limit request akun yang sama</b>. Satu proses sukses memakai 10 request dari limit request akun.</div>
         </div>
         <div style="margin-top:10px;"><label class="field-label">Referral <span style="color:var(--text-2);font-weight:400;text-transform:none;">(opsional)</span></label><input type="text" id="capcut-referral" placeholder="referral" value="referral" class="inp"></div>
+        <div class="cf-inline" style="display:flex;flex-direction:column;align-items:center;gap:6px;margin:10px 0 0;"><div id="cf-box-cc" style="display:flex;justify-content:center;min-height:65px;width:100%;overflow:hidden;"></div><div id="cf-hint-cc" style="font-size:11px;color:var(--text-2);text-align:center;">Selesaikan verifikasi Cloudflare di atas.</div></div>
         <button id="btn-capcut-pro" onclick="handleCapcutPro()" class="btn" style="width:100%;margin-top:10px;background:linear-gradient(135deg,#7c3aed,#4f46e5);color:white;">Aktifkan CapCut Pro</button>
         <div id="capcut-loading" class="hide" style="font-size:11px;color:var(--text-2);text-align:center;padding:10px;">Memproses...</div>
         <div id="capcut-result" class="hide" style="margin-top:10px;"></div>
@@ -4327,6 +4331,7 @@ const htmlTemplate = `<!DOCTYPE html>
           <div><label class="field-label" id="ig-target-label">URL Postingan Instagram *</label><input type="url" id="ig-target" class="inp" placeholder="https://www.instagram.com/p/..." autocomplete="url"></div>
           <div><label class="field-label" id="ig-quantity-label">Jumlah Likes</label><input type="number" id="ig-quantity" class="inp" value="20" min="1" max="100"><div id="ig-quantity-hint" style="font-size:9.5px;color:var(--text-2);margin-top:3px;">Jumlah sesuai batas layanan Leofame.</div></div>
           <div id="ig-speed-wrap"><label class="field-label">Speed</label><select id="ig-speed" class="inp"><option value="-1">Default</option><option value="0">Normal</option><option value="1">Cepat</option></select></div>
+          <div class="cf-inline" style="display:flex;flex-direction:column;align-items:center;gap:6px;margin:0;"><div id="cf-box-ig" style="display:flex;justify-content:center;min-height:65px;width:100%;overflow:hidden;"></div><div id="cf-hint-ig" style="font-size:11px;color:var(--text-2);text-align:center;">Selesaikan verifikasi Cloudflare di atas.</div></div>
           <button id="btn-instagram-likes" onclick="handleInstagramService()" class="btn" style="background:linear-gradient(135deg,#ec4899,#9333ea);color:white;">Kirim Likes Instagram</button>
         </div>
         <div id="ig-loading" class="hide" style="font-size:11px;color:var(--text-2);text-align:center;padding:10px;">Memproses...</div>
@@ -4345,6 +4350,7 @@ const htmlTemplate = `<!DOCTYPE html>
           <div><label class="field-label">URL Postingan Polling Saluran *</label><input type="url" id="cv-url" class="inp" placeholder="https://whatsapp.com/channel/..." autocomplete="url"></div>
           <div><label class="field-label">Nomor Opsi Vote *</label><input type="number" id="cv-number" class="inp" value="1" min="1" max="9" inputmode="numeric"><div style="font-size:9.5px;color:var(--text-2);margin-top:3px;">Nomor urut opsi pada polling (1 = opsi pertama).</div></div>
           <div><label class="field-label">Jumlah Vote (maks 10)</label><input type="number" id="cv-count" class="inp" value="10" min="1" max="10" inputmode="numeric"><div style="font-size:9.5px;color:var(--text-2);margin-top:3px;">Maksimal 10 vote per proses. 1 vote = 1 request. Limit tetap terpakai meski sebagian vote gagal.</div></div>
+          <div class="cf-inline" style="display:flex;flex-direction:column;align-items:center;gap:6px;margin:0;"><div id="cf-box-cv" style="display:flex;justify-content:center;min-height:65px;width:100%;overflow:hidden;"></div><div id="cf-hint-cv" style="font-size:11px;color:var(--text-2);text-align:center;">Selesaikan verifikasi Cloudflare di atas.</div></div>
           <button id="btn-channel-vote" onclick="handleChannelVote()" class="btn" style="background:linear-gradient(135deg,#3b82f6,#0ea5e9);color:white;">Kirim Vote Saluran</button>
         </div>
         <div id="cv-loading" class="hide" style="font-size:11px;color:var(--text-2);text-align:center;padding:10px;">Mengirim vote saluran...</div>
@@ -4366,10 +4372,7 @@ const htmlTemplate = `<!DOCTYPE html>
           <div><label class="field-label">URL Postingan Saluran WhatsApp *</label><input type="url" id="wr-url" class="inp" placeholder="https://whatsapp.com/channel/ID/POST" autocomplete="url"></div>
           <div><label class="field-label">Emoji Reaction</label><input type="text" id="wr-emojis" class="inp" value="❤️ 👍" placeholder="❤️ 👍 🔥"><div style="font-size:9.5px;color:var(--text-2);margin-top:3px;">Pisahkan beberapa emoji dengan spasi atau koma.</div></div>
           <button id="btn-wr-channel" onclick="handleWhatsAppChannelCheck()" class="btn btn-ghost" style="width:100%;">Cek Saluran</button>
-          <div id="wr-cf-wrap" style="display:flex;flex-direction:column;align-items:center;gap:6px;">
-            <div id="wr-cf-box" style="display:flex;justify-content:center;min-height:65px;width:100%;overflow:hidden;"></div>
-            <div id="wr-cf-hint" style="font-size:11px;color:var(--text-2);text-align:center;">Selesaikan verifikasi Cloudflare di atas.</div>
-          </div>
+          <div class="cf-inline" style="display:flex;flex-direction:column;align-items:center;gap:6px;margin:0;"><div id="cf-box-wr" style="display:flex;justify-content:center;min-height:65px;width:100%;overflow:hidden;"></div><div id="cf-hint-wr" style="font-size:11px;color:var(--text-2);text-align:center;">Selesaikan verifikasi Cloudflare di atas.</div></div>
           <button id="btn-wr-send" onclick="handleWhatsAppReact()" class="btn" style="width:100%;background:linear-gradient(135deg,#16a34a,#059669);color:white;">Kirim React</button>
         </div>
         <div id="wr-loading" class="hide" style="font-size:11px;color:var(--text-2);text-align:center;padding:10px;">Memproses...</div>
@@ -4393,6 +4396,7 @@ const htmlTemplate = `<!DOCTYPE html>
           <div class="mono" style="font-size:12px;color:var(--text-2);white-space:nowrap;"><span id="netflix-stock-count" style="font-weight:800;font-size:13px;">Memuat</span> stok</div>
         </div>
         <div style="margin-top:12px;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--bg-0);font-size:11px;color:var(--text-1);">Generate link token Netflix dari stok admin. Satu kali generate menggunakan <b>10 request</b> dari limit akun yang sama.</div>
+        <div class="cf-inline" style="display:flex;flex-direction:column;align-items:center;gap:6px;margin:10px 0 0;"><div id="cf-box-nf" style="display:flex;justify-content:center;min-height:65px;width:100%;overflow:hidden;"></div><div id="cf-hint-nf" style="font-size:11px;color:var(--text-2);text-align:center;">Selesaikan verifikasi Cloudflare di atas.</div></div>
         <button id="btn-netflix-generate" onclick="handleNetflixGenerate()" class="btn" style="width:100%;margin-top:12px;background:linear-gradient(135deg,#e50914,#9f0712);color:#fff;">Generate Netflix Premium</button>
         <div id="netflix-loading" class="hide" style="font-size:11px;color:var(--text-2);text-align:center;padding:10px;">Mengambil token secara acak...</div>
         <div id="netflix-result" class="hide" style="margin-top:10px;"></div>
@@ -4707,10 +4711,74 @@ function getCfToken() {
   });
 }
 // Dipakai di tiap aksi: mengembalikan token, atau null (dan menampilkan toast) bila gagal/dibatalkan.
-async function askCfToken() {
+// ====== CLOUDFLARE INLINE (widget tampil langsung di halaman tiap fitur) ======
+// key: am, hd, cc, ig, cv, wr, nf, auth. Token sekali pakai: setelah diambil widget otomatis di-reset.
+var cfInline = {};
+function cfHint(key, text, color) {
+  var h = document.getElementById('cf-hint-' + key);
+  if (h) { h.textContent = text; h.style.color = color || 'var(--text-2)'; }
+}
+function cfErrText(code) {
+  var c = String(code || '');
+  if (c.indexOf('110200') === 0) return 'Domain ' + location.hostname + ' belum diizinkan di Cloudflare Turnstile (kode 110200).';
+  if (c.indexOf('110100') === 0 || c.indexOf('110110') === 0 || c.indexOf('400020') === 0) return 'Site key Cloudflare tidak valid (kode ' + c + ').';
+  return 'Verifikasi Cloudflare bermasalah' + (c ? ' (kode ' + c + ')' : '') + '. Mencoba ulang...';
+}
+function cfMount(key) {
+  var st = cfInline[key] || (cfInline[key] = { id: null, token: '', busy: false });
+  if (st.id !== null || st.busy) return;
+  var box = document.getElementById('cf-box-' + key);
+  if (!box) return;
+  st.busy = true;
+  var tries = 0;
+  (function draw() {
+    var visible = box.offsetParent !== null && box.offsetWidth > 0;
+    var ready = window.turnstile && typeof window.turnstile.render === 'function';
+    if (!visible || !ready) {
+      if (++tries > (key === 'auth' ? 6000 : 150)) { st.busy = false; if (ready) return; cfHint(key, 'Cloudflare gagal dimuat. Muat ulang halaman.', 'var(--warn)'); return; }
+      return setTimeout(draw, 200);
+    }
+    try {
+      st.id = window.turnstile.render(box, {
+        sitekey: CF_TURNSTILE_SITEKEY,
+        theme: 'dark',
+        size: 'flexible',
+        language: 'id',
+        retry: 'auto',
+        callback: function(token) { st.token = token; cfHint(key, 'Verifikasi Cloudflare berhasil.', 'var(--ok)'); },
+        'error-callback': function(code) { st.token = ''; cfHint(key, cfErrText(code), 'var(--warn)'); return true; },
+        'expired-callback': function() {
+          st.token = ''; cfHint(key, 'Verifikasi kedaluwarsa. Menyegarkan...');
+          try { window.turnstile.reset(st.id); } catch (e) {}
+        },
+        'timeout-callback': function() { try { window.turnstile.reset(st.id); } catch (e) {} }
+      });
+    } catch (e) { cfHint(key, 'Verifikasi Cloudflare gagal dimuat.', 'var(--warn)'); }
+    st.busy = false;
+  })();
+}
+var CF_VIEW_KEY = { generator: 'am', hdfoto: 'hd', capcutpro: 'cc', instagramLikes: 'ig', channelVote: 'cv', whatsappReact: 'wr', netflixPremium: 'nf' };
+function cfMountView(viewName) { var k = CF_VIEW_KEY[viewName]; if (k) cfMount(k); }
+async function askCfToken(key) {
+  if (key && document.getElementById('cf-box-' + key)) {
+    cfMount(key);
+    var st = cfInline[key];
+    if (!st || !st.token) {
+      showToast('Selesaikan verifikasi Cloudflare dulu.', 'error');
+      var el = document.getElementById('cf-box-' + key);
+      if (el && el.scrollIntoView) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      return null;
+    }
+    var tok = st.token;
+    st.token = '';
+    cfHint(key, 'Selesaikan verifikasi Cloudflare di atas.');
+    try { if (st.id !== null && window.turnstile) window.turnstile.reset(st.id); } catch (e) {}
+    return tok;
+  }
   try { return await getCfToken(); }
   catch (e) { showToast(e.message || 'Verifikasi dibatalkan.', 'error'); return null; }
 }
+setTimeout(function() { cfMount('auth'); }, 0);
 let loggedInUsername = '';
 let isAdminUser = false;
 let isVipUser = false;
@@ -5080,6 +5148,7 @@ function switchView(viewName) {
   { const dr = document.getElementById('nav-drawer'); if (dr && dr.classList.contains('open')) toggleMenu(); }
   ['terminal-view','section-profile','section-announcement','section-chat','section-admin','section-request','section-vipshop','section-hdfoto','section-orders','section-contact','section-analytics','section-capcutpro','section-instagramLikes','section-channelVote','section-whatsappReact','section-netflixPremium'].forEach(id => { const el = document.getElementById(id); if (el) el.classList.add('hide'); });
   stopNetflixStockPolling();
+  setTimeout(function() { cfMountView(viewName); }, 60);
   if (viewName === 'generator') document.getElementById('terminal-view').classList.remove('hide');
   else if (viewName === 'orders') { document.getElementById('section-orders').classList.remove('hide'); loadMyOrders(); }
   else if (viewName === 'hdfoto') { document.getElementById('section-hdfoto').classList.remove('hide'); updateHdQuotaDisplay(); }
@@ -5127,7 +5196,7 @@ async function loadCapcutAccess() {
 
 async function handleCapcutPro() {
   if (!loggedInUsername) return showToast('Harus login!', 'error');
-  const cfToken = await askCfToken();
+  const cfToken = await askCfToken('cc');
   if (!cfToken) return;
   const btn = document.getElementById('btn-capcut-pro');
   const loading = document.getElementById('capcut-loading');
@@ -5230,7 +5299,7 @@ async function handleInstagramService() {
     if (!Number.isInteger(quantity) || quantity < (meta.qtyMin || 1) || quantity > meta.qtyMax)
       return showToast(meta.qtyMin === meta.qtyMax ? 'Hanya boleh memesan ' + meta.qtyMin + ' followers.' : 'Jumlah followers harus antara ' + (meta.qtyMin || 1) + ' sampai ' + meta.qtyMax + '.', 'error');
   }
-  const cfToken = await askCfToken();
+  const cfToken = await askCfToken('ig');
   if (!cfToken) return;
   const btn = document.getElementById('btn-instagram-likes');
   const loading = document.getElementById('ig-loading');
@@ -5288,7 +5357,7 @@ async function handleChannelVote() {
     return showToast('Nomor opsi vote harus angka mulai dari 1.', 'error');
   if (!Number.isInteger(count) || count < 1 || count > 10)
     return showToast('Jumlah vote harus antara 1 sampai 10.', 'error');
-  const cfToken = await askCfToken();
+  const cfToken = await askCfToken('cv');
   if (!cfToken) return;
   const btn = document.getElementById('btn-channel-vote');
   const loading = document.getElementById('cv-loading');
@@ -5323,59 +5392,6 @@ async function handleChannelVote() {
   } finally { loading.classList.add('hide'); btn.disabled = false; loadChannelVoteAccess(); }
 }
 
-// ====== TURNSTILE INLINE (langsung tampil di halaman, tanpa popup) ======
-var wrCfWidgetId = null, wrCfToken = '', wrCfRendering = false;
-function renderWrCf() {
-  var box = document.getElementById('wr-cf-box');
-  var hint = document.getElementById('wr-cf-hint');
-  if (!box || wrCfRendering) return;
-  if (wrCfWidgetId !== null) return; // sudah tampil
-  wrCfRendering = true;
-  var tries = 0;
-  (function draw() {
-    if (!window.turnstile || typeof window.turnstile.render !== 'function') {
-      if (++tries > 75) { wrCfRendering = false; if (hint) hint.textContent = 'Cloudflare gagal dimuat. Muat ulang halaman.'; return; }
-      return setTimeout(draw, 200);
-    }
-    try {
-      wrCfWidgetId = window.turnstile.render(box, {
-        sitekey: CF_TURNSTILE_SITEKEY,
-        theme: 'dark',
-        size: 'flexible',
-        language: 'id',
-        retry: 'auto',
-        callback: function(token) {
-          wrCfToken = token;
-          if (hint) { hint.textContent = 'Verifikasi Cloudflare berhasil.'; hint.style.color = 'var(--ok)'; }
-        },
-        'error-callback': function(code) {
-          wrCfToken = '';
-          if (hint) { hint.textContent = errMessageWrCf(code); hint.style.color = 'var(--warn)'; }
-          return true;
-        },
-        'expired-callback': function() {
-          wrCfToken = '';
-          if (hint) { hint.textContent = 'Verifikasi kedaluwarsa. Menyegarkan...'; hint.style.color = 'var(--text-2)'; }
-          try { window.turnstile.reset(wrCfWidgetId); } catch (e) {}
-        }
-      });
-    } catch (e) { if (hint) hint.textContent = 'Verifikasi Cloudflare gagal dimuat.'; }
-    wrCfRendering = false;
-  })();
-}
-function errMessageWrCf(code) {
-  var c = String(code || '');
-  if (c.indexOf('110200') === 0) return 'Domain ' + location.hostname + ' belum diizinkan di Cloudflare Turnstile (kode 110200).';
-  if (c.indexOf('110100') === 0 || c.indexOf('110110') === 0 || c.indexOf('400020') === 0) return 'Site key Cloudflare tidak valid (kode ' + c + ').';
-  return 'Verifikasi Cloudflare bermasalah' + (c ? ' (kode ' + c + ')' : '') + '. Mencoba ulang...';
-}
-function resetWrCf() {
-  wrCfToken = '';
-  var hint = document.getElementById('wr-cf-hint');
-  if (hint) { hint.textContent = 'Selesaikan verifikasi Cloudflare di atas.'; hint.style.color = 'var(--text-2)'; }
-  try { if (wrCfWidgetId !== null && window.turnstile) window.turnstile.reset(wrCfWidgetId); } catch (e) {}
-}
-
 // ====== REACT WHATSAPP ======
 let waReactDailyRemaining = null;
 async function loadWhatsAppReactDaily() {
@@ -5390,7 +5406,6 @@ async function loadWhatsAppReactDaily() {
   } catch(e) { el.textContent = '—/2'; waReactDailyRemaining = null; }
 }
 async function loadWhatsAppReactAccess() {
-  renderWrCf();
   const btn = document.getElementById('btn-wr-send');
   const proxyCard = document.getElementById('wr-admin-proxy-card');
   if (proxyCard) proxyCard.classList.toggle('hide', !isAdminUser);
@@ -5443,13 +5458,8 @@ async function handleWhatsAppReact() {
   const url = String(document.getElementById('wr-url').value || '').trim();
   const emojis = String(document.getElementById('wr-emojis').value || '❤️ 👍').trim();
   if (!url) return showToast('Masukkan URL postingan saluran WhatsApp.', 'error');
-  const cfToken = wrCfToken;
-  if (!cfToken) {
-    renderWrCf();
-    showToast('Selesaikan verifikasi Cloudflare dulu.', 'error');
-    const w = document.getElementById('wr-cf-wrap'); if (w && w.scrollIntoView) w.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    return;
-  }
+  const cfToken = await askCfToken('wr');
+  if (!cfToken) return;
   const btn = document.getElementById('btn-wr-send'), loading = document.getElementById('wr-loading');
   btn.disabled = true; loading.textContent = 'Mengirim reaction WhatsApp...'; loading.classList.remove('hide');
   try {
@@ -5461,7 +5471,7 @@ async function handleWhatsAppReact() {
     showToast('Reaction WhatsApp berhasil dikirim!', 'success');
     lastMyOrdersFetch = 0;
   } catch(e) { showWhatsAppReactResult(false, escapeHtml(e.message || 'Reaction gagal.') + (e.orderId ? '<br>ID Order: <span class="mono">' + escapeHtml(e.orderId) + '</span>' : '') + whatsappReactAdminProxyHtml(e.proxy)); showToast(e.message || 'Reaction gagal', 'error', 4500); }
-  finally { loading.classList.add('hide'); btn.disabled = false; resetWrCf(); loadWhatsAppReactAccess(); }
+  finally { loading.classList.add('hide'); btn.disabled = false; loadWhatsAppReactAccess(); }
 }
 async function handleWhatsAppProxyCheck() {
   if (!isAdminUser) return showToast('Akses ditolak!', 'error');
@@ -5541,7 +5551,7 @@ async function loadNetflixHistory() {
 }
 async function handleNetflixGenerate() {
   if (!loggedInUsername) return showToast('Silakan login terlebih dahulu','error');
-  const cfToken = await askCfToken();
+  const cfToken = await askCfToken('nf');
   if (!cfToken) return;
   const btn=document.getElementById('btn-netflix-generate'), loading=document.getElementById('netflix-loading'), result=document.getElementById('netflix-result');
   btn.disabled=true; loading.classList.remove('hide'); result.classList.add('hide');
@@ -5966,7 +5976,7 @@ async function handleGenerateHd() {
   if (!loggedInUsername) return showToast('Harus login!', 'error');
   if (!guardServerOnline('HD Foto')) return;
   if (!hdSelectedDataUrl) return showToast('Upload foto dulu!', 'error');
-  const cfToken = await askCfToken();
+  const cfToken = await askCfToken('hd');
   if (!cfToken) return;
   const btn = document.getElementById('btn-generate-hd');
   const btnText = document.getElementById('hd-btn-text');
@@ -6212,7 +6222,7 @@ async function handleAuthAction() {
     setTimeout(() => formContainer.classList.remove('shake-error'), 500);
     return showToast('Perangkat sudah terdaftar!', 'error');
   }
-  const cfToken = await askCfToken();
+  const cfToken = await askCfToken('auth');
   if (!cfToken) return;
   const btn = document.getElementById('auth-submit-btn');
   const originalText = document.getElementById('auth-btn-text').innerText;
@@ -6263,6 +6273,7 @@ function applySession(data) {
   isVipUser = data.isVip || false;
   document.getElementById('auth-view').classList.add('hide');
   document.getElementById('terminal-view').classList.remove('hide');
+  setTimeout(function() { cfMount('am'); }, 80);
   document.getElementById('menu-btn').classList.remove('hide');
   document.getElementById('logged-username').innerText = data.username;
   { const ua = document.getElementById('user-avatar'); if (ua) ua.innerText = data.username.charAt(0).toUpperCase(); }
@@ -7999,7 +8010,7 @@ async function handleSendEmail() {
   const email = document.getElementById('target-email').value.trim();
   if (!email) return showToast('Masukkan email!', 'error');
   if (!guardServerOnline('Alight Motion')) return;
-  const cfToken = await askCfToken();
+  const cfToken = await askCfToken('am');
   if (!cfToken) return;
   const btn = document.getElementById('btn-send');
   const sendText = document.getElementById('send-text');
